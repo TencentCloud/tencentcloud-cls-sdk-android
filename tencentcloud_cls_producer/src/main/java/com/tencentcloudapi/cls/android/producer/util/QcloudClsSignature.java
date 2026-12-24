@@ -76,10 +76,50 @@ public class QcloudClsSignature {
         return strBuilder.toString();
     }
 
+    private static final long MIN_SIGNIFICANT_OFFSET_CHANGE_MS = 30_000L;
+    private static volatile long serverTimeOffsetMs = 0L;
+
+    /**
+     * 使用服务端返回的时间更新签名时钟偏移；仅当偏移变化超过 30 秒时更新并返回 true。
+     *
+     * @param serverTimeSec 服务端时间（Unix 秒，可带小数），来自 401 响应的 x-cls-server-time
+     * @return true 表示偏移已更新，需要保留日志并重新签名重试
+     */
+    public static boolean updateServerTimeOffset(double serverTimeSec) {
+        if (serverTimeSec <= 0 || Double.isNaN(serverTimeSec) || Double.isInfinite(serverTimeSec)) {
+            return false;
+        }
+        long candidateOffsetMs = (long) (serverTimeSec * 1000.0) - System.currentTimeMillis();
+        synchronized (QcloudClsSignature.class) {
+            if (Math.abs(candidateOffsetMs - serverTimeOffsetMs) <= MIN_SIGNIFICANT_OFFSET_CHANGE_MS) {
+                return false;
+            }
+            serverTimeOffsetMs = candidateOffsetMs;
+            return true;
+        }
+    }
+
+    public static long getServerTimeOffsetMs() {
+        return serverTimeOffsetMs;
+    }
+
+    public static void resetServerTimeOffset() {
+        serverTimeOffsetMs = 0L;
+    }
+
+    /**
+     * 当前签名时间窗口（秒），使用校准后的时钟计算。
+     */
+    public static long[] getSignWindowSeconds(long expireMillisecond) {
+        long nowMs = System.currentTimeMillis() + serverTimeOffsetMs;
+        return new long[]{nowMs / 1000 - 60, (nowMs + expireMillisecond) / 1000};
+    }
+
     private static String buildTimeStr(long expireMillsecond) {
         StringBuilder strBuilder = new StringBuilder();
-        long startTime = System.currentTimeMillis() / 1000 - 60;
-        long endTime = (System.currentTimeMillis() + expireMillsecond) / 1000;
+        long nowMs = System.currentTimeMillis() + serverTimeOffsetMs;
+        long startTime = nowMs / 1000 - 60;
+        long endTime = (nowMs + expireMillsecond) / 1000;
         strBuilder.append(startTime).append(";").append(endTime);
         //return "1510109254;1510109314";
         return strBuilder.toString();

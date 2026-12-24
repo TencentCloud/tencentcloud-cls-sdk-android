@@ -14,4 +14,5 @@ public final class ErrorCodes {
     public static final String SpeedQuotaExceed = "SpeedQuotaExceed";
     public static final String LogSizeExceed = "LogSizeExceed";
     public static final String SendFailed = "SendFailed";
+    public static final String UNAUTHORIZED_ERROR = "UnauthorizedError";
 }

@@ -120,6 +120,9 @@ public class SendProducerBatchTask implements Runnable {
         }
         switch (response.GetHttpStatusCode()) {
             case 200: return response;
+            case 401:
+                QcloudClsSignature.updateServerTimeOffset(response.GetServerTime());
+                throw new LogException(ErrorCodes.UNAUTHORIZED_ERROR, response.GetAllHeaders().toString());
             case 500: throw new LogException(ErrorCodes.INTERNAL_SERVER_ERROR, "internal server error");
             case 429: throw new LogException(ErrorCodes.SpeedQuotaExceed, "speed quota exceed");
             default: throw new LogException(ErrorCodes.BAD_RESPONSE, response.GetAllHeaders().toString());
@@ -222,7 +225,8 @@ public class SendProducerBatchTask implements Runnable {
         if (e instanceof LogException) {
             LogException logException = (LogException) e;
             return (logException.GetErrorCode().equals(ErrorCodes.SendFailed) ||
-                    logException.GetErrorCode().equals(ErrorCodes.SpeedQuotaExceed)
+                    logException.GetErrorCode().equals(ErrorCodes.SpeedQuotaExceed) ||
+                    logException.GetErrorCode().equals(ErrorCodes.UNAUTHORIZED_ERROR)
             );
         }
         return false;

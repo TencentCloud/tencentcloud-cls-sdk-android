@@ -217,8 +217,13 @@ public class EventMessages {
     }
 
     private boolean sendEvents(String topic, JSONArray eventIds, Logs.LogGroup.Builder logGroupBuilder, boolean is_instant_event) {
+        return sendEvents(topic, eventIds, logGroupBuilder, is_instant_event, true);
+    }
+
+    private boolean sendEvents(String topic, JSONArray eventIds, Logs.LogGroup.Builder logGroupBuilder, boolean is_instant_event, boolean allowClockRetry) {
         boolean isContinue = true;
         boolean deleteEvents = true;
+        boolean clockSkewRetry = false;
         String errorMessage = null;
         try {
             Logs.LogGroupList.Builder grpList = Logs.LogGroupList.newBuilder();
@@ -267,7 +272,15 @@ public class EventMessages {
             errorMessage = "Invalid data: " + e.getMessage();
         } catch (ResponseErrorException e) {
             deleteEvents = isDeleteEventsByCode(e.getHttpCode());
-            errorMessage = "ResponseErrorException: " + e.getMessage();
+            if (e.isClockSkewUpdated() && allowClockRetry) {
+                // 401 且服务端时间与本地偏差显著：已校准签名时钟，保留日志并用新时钟重新签名重发一次
+                CLSLog.i(TAG, "clock skew detected, retry with calibrated server time offset=" + QcloudClsSignature.getServerTimeOffsetMs());
+                deleteEvents = false;
+                clockSkewRetry = true;
+                errorMessage = "ResponseErrorException: " + e.getMessage();
+            } else {
+                errorMessage = "ResponseErrorException: " + e.getMessage();
+            }
         } catch (Exception e) {
             deleteEvents = false;
             errorMessage = "Exception: " + e.getMessage();
@@ -296,6 +309,9 @@ public class EventMessages {
                 BATCH_ID.decrementAndGet();
                 isContinue = false;
             }
+        }
+        if (clockSkewRetry) {
+            return sendEvents(topic, eventIds, logGroupBuilder, is_instant_event, false);
         }
         return isContinue;
     }
@@ -363,6 +379,15 @@ public class EventMessages {
             bout.flush();
 
             int responseCode = connection.getResponseCode();
+            String serverTime = connection.getHeaderField(Constants.CONST_X_SLS_SERVER_TIME);
+            boolean clockSkewUpdated = false;
+            if (responseCode == HttpURLConnection.HTTP_UNAUTHORIZED && !TextUtils.isEmpty(serverTime)) {
+                try {
+                    clockSkewUpdated = QcloudClsSignature.updateServerTimeOffset(Double.parseDouble(serverTime));
+                } catch (NumberFormatException e) {
+                    CLSLog.i(TAG, "invalid x-cls-server-time: " + serverTime);
+                }
+            }
             try {
                 in = connection.getInputStream();
             } catch (FileNotFoundException e) {
@@ -379,7 +404,7 @@ public class EventMessages {
             if (responseCode < HttpURLConnection.HTTP_OK || responseCode >= HttpURLConnection.HTTP_MULT_CHOICE) {
                 // 校验错误
                 throw new ResponseErrorException(String.format("flush failure with response '%s', the response code is '%d', request id is '%s'",
-                        response, responseCode, requestID), responseCode);
+                        response, responseCode, requestID), responseCode, clockSkewUpdated);
             }
         } catch (IOException e) {
             throw new ConnectErrorException(e);
@@ -434,16 +459,17 @@ public class EventMessages {
     }
 
     /**
-     * 在服务器正常返回状态码的情况下，目前只有 (>= 500 && < 600) || 429 || 408 || 403 才不删数据
+     * 在服务器正常返回状态码的情况下，目前只有 (>= 500 && < 600) || 429 || 408 || 403 || 401 才不删数据
      *
      * @param httpCode 状态码
      * @return true: 删除数据，false: 不删数据
      */
-    private boolean isDeleteEventsByCode(int httpCode) {
+    static boolean isDeleteEventsByCode(int httpCode) {
         if (httpCode >= HttpURLConnection.HTTP_INTERNAL_ERROR) {
             return false;
         }
-        return httpCode != HttpURLConnection.HTTP_CLIENT_TIMEOUT && httpCode != 429 && httpCode != HttpURLConnection.HTTP_FORBIDDEN;
+        return httpCode != HttpURLConnection.HTTP_CLIENT_TIMEOUT && httpCode != 429
+                && httpCode != HttpURLConnection.HTTP_FORBIDDEN && httpCode != HttpURLConnection.HTTP_UNAUTHORIZED;
     }
 
     // Worker will manage the (at most single) IO thread associated with

@@ -41,6 +41,7 @@ public class Constants {
     public static final String CONST_AUTHORIZATION = "Authorization";
     public static final String CONST_GZIP_ENCODING = "deflate";
     public static final String CONST_X_SLS_REQUESTID = "x-cls-requestid";
+    public static final String CONST_X_SLS_SERVER_TIME = "x-cls-server-time";
     public static final String CONST_HOST = "Host";
     public static final String CONST_MD5 = "MD5";
     public static final String UTF_8_ENCODING = "UTF-8";
