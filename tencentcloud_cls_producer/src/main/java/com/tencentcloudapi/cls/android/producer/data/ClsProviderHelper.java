@@ -12,6 +12,7 @@ import android.net.Uri;
 
 import com.tencentcloudapi.cls.android.CLSLog;
 import com.tencentcloudapi.cls.android.producer.common.Constants;
+import com.tencentcloudapi.cls.android.producer.data.adapter.DatabaseUsage;
 import com.tencentcloudapi.cls.android.producer.data.adapter.DbParams;
 
 public class ClsProviderHelper {
@@ -173,6 +174,43 @@ public class ClsProviderHelper {
             isDbWritable = false;
         }
         return database;
+    }
+
+    /**
+     * 查询数据库实际占用字节数（已分配页数 - freelist 页数）* pageSize。
+     * Android 未开启 auto_vacuum 时 DELETE 不会缩小文件，必须按有效页计算缓存水位。
+     *
+     * @return 占用字节数，数据库不可用时返回 0
+     */
+    public long getDatabaseUsedBytes() {
+        SQLiteDatabase database = getWritableDatabase();
+        if (database == null) {
+            return 0;
+        }
+        try {
+            return DatabaseUsage.usedBytes(
+                    queryLong(database, "PRAGMA page_count"),
+                    queryLong(database, "PRAGMA freelist_count"),
+                    queryLong(database, "PRAGMA page_size"));
+        } catch (Exception e) {
+            CLSLog.e(TAG, e.getMessage());
+        }
+        return 0;
+    }
+
+    private long queryLong(SQLiteDatabase database, String sql) {
+        Cursor cursor = null;
+        try {
+            cursor = database.rawQuery(sql, null);
+            if (cursor != null && cursor.moveToFirst()) {
+                return cursor.getLong(0);
+            }
+        } finally {
+            if (cursor != null) {
+                cursor.close();
+            }
+        }
+        return 0;
     }
 
     private boolean isDBExist() {
