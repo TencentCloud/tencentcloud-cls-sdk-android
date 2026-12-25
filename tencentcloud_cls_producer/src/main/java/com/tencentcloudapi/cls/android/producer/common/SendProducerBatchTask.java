@@ -9,6 +9,7 @@ import com.tencentcloudapi.cls.android.producer.http.comm.RequestMessage;
 import com.tencentcloudapi.cls.android.producer.request.PutLogsRequest;
 import com.tencentcloudapi.cls.android.producer.response.PutLogsResponse;
 import com.tencentcloudapi.cls.android.producer.util.LZ4Encoder;
+import com.tencentcloudapi.cls.android.producer.util.AuthUtils;
 import com.tencentcloudapi.cls.android.producer.util.QcloudClsSignature;
 import java.io.UnsupportedEncodingException;
 import java.net.URI;
@@ -94,19 +95,16 @@ public class SendProducerBatchTask implements Runnable {
      */
     private PutLogsResponse sendLogs(Map<String, String> urlParameter, Map<String, String> headParameter, byte[] body) throws LogException {
         headParameter.put(Constants.CONST_CONTENT_LENGTH, String.valueOf(body.length));
-        String signature;
+        AuthUtils.AuthMode authMode;
         try {
-            signature = QcloudClsSignature.buildSignature(producerConfig.getSecretId(), producerConfig.getSecretKey(), HttpMethod.POST.toString(), Constants.UPLOAD_LOG_RESOURCE_URI, urlParameter, headParameter, 300000);
+            authMode = AuthUtils.applyAuthHeaders(HttpMethod.POST.toString(), Constants.UPLOAD_LOG_RESOURCE_URI,
+                    urlParameter, headParameter, producerConfig.getSecretId(), producerConfig.getSecretKey(),
+                    producerConfig.getSecretToken(), producerConfig.getUin(), 300000);
         } catch (UnsupportedEncodingException e) {
             throw new LogException(ErrorCodes.ENCODING_EXCEPTION, e.getMessage());
         }
-        headParameter.put(Constants.CONST_AUTHORIZATION, signature);
         headParameter.put("x-cls-compress-type", "lz4");
         headParameter.put("x-cls-add-source", "1");
-
-        if (!producerConfig.getSecretToken().isEmpty()) {
-            headParameter.put("X-Cls-Token", producerConfig.getSecretToken());
-        }
         headParameter.put("User-Agent", "cls-android-sdk-1.0.3");
         URI uri = getHostURI();
         byte[] compressedData = LZ4Encoder.compressToLhLz4Chunk(body);
@@ -121,6 +119,11 @@ public class SendProducerBatchTask implements Runnable {
         switch (response.GetHttpStatusCode()) {
             case 200: return response;
             case 401:
+                if (authMode == AuthUtils.AuthMode.WEAK) {
+                    // 弱鉴权不签名，401 表示主题未开启匿名上传，重试无意义
+                    throw new LogException(ErrorCodes.WEAK_AUTH_UNAUTHORIZED,
+                            "weak auth unauthorized, make sure anonymous API/SDK upload is enabled for the topic");
+                }
                 QcloudClsSignature.updateServerTimeOffset(response.GetServerTime());
                 throw new LogException(ErrorCodes.UNAUTHORIZED_ERROR, response.GetAllHeaders().toString());
             case 500: throw new LogException(ErrorCodes.INTERNAL_SERVER_ERROR, "internal server error");

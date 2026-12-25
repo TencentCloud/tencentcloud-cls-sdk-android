@@ -10,6 +10,7 @@ import android.text.TextUtils;
 
 import com.tencentcloudapi.cls.android.CLSLog;
 import com.tencentcloudapi.cls.android.ClsConfigOptions;
+import com.tencentcloudapi.cls.android.Credential;
 import com.tencentcloudapi.cls.android.TrackLogEventCallBack;
 import com.tencentcloudapi.cls.android.exceptions.ConnectErrorException;
 import com.tencentcloudapi.cls.android.exceptions.InvalidDataException;
@@ -21,6 +22,7 @@ import com.tencentcloudapi.cls.android.producer.data.adapter.DbAdapter;
 import com.tencentcloudapi.cls.android.producer.data.adapter.DbParams;
 import com.tencentcloudapi.cls.android.producer.data.adapter.EventData;
 import com.tencentcloudapi.cls.android.producer.http.comm.HttpMethod;
+import com.tencentcloudapi.cls.android.producer.util.AuthUtils;
 import com.tencentcloudapi.cls.android.producer.util.LZ4Encoder;
 import com.tencentcloudapi.cls.android.producer.util.NetworkUtils;
 import com.tencentcloudapi.cls.android.producer.util.QcloudClsSignature;
@@ -224,6 +226,7 @@ public class EventMessages {
         boolean isContinue = true;
         boolean deleteEvents = true;
         boolean clockSkewRetry = false;
+        AuthUtils.AuthMode authMode = AuthUtils.AuthMode.NONE;
         String errorMessage = null;
         try {
             Logs.LogGroupList.Builder grpList = Logs.LogGroupList.newBuilder();
@@ -246,22 +249,16 @@ public class EventMessages {
             headParameter.put(Constants.CONST_HOST, mClsConfigOptions.getHost());
             HashMap<String, String> urlParameter = new HashMap<>(1);
             urlParameter.put(Constants.TOPIC_ID, topic);
-            if (mClsConfigOptions.getCredential().getSecretId() != null && !mClsConfigOptions.getCredential().getSecretId().isEmpty()) {
-                // 构造签名
-                String signature = QcloudClsSignature.buildSignature(
-                        mClsConfigOptions.getCredential().getSecretId(),
-                        mClsConfigOptions.getCredential().getSecretKey(),
-                        HttpMethod.POST.toString(),
-                        Constants.UPLOAD_LOG_RESOURCE_URI,
-                        urlParameter, headParameter,
-                        86400000);
-                headParameter.put(Constants.CONST_AUTHORIZATION, signature);
-            }
+            // 强鉴权（secretId + secretKey 齐全）计算签名；否则填写了 uin 时走弱鉴权（免密）
+            Credential credential = mClsConfigOptions.getCredential();
+            authMode = AuthUtils.applyAuthHeaders(
+                    HttpMethod.POST.toString(),
+                    Constants.UPLOAD_LOG_RESOURCE_URI,
+                    urlParameter, headParameter,
+                    credential.getSecretId(), credential.getSecretKey(), credential.getToken(), credential.getUin(),
+                    86400000);
             headParameter.put("x-cls-compress-type", "lz4");
             headParameter.put("x-cls-add-source", "1");
-            if (!mClsConfigOptions.getCredential().getToken().isEmpty()) {
-                headParameter.put("X-Cls-Token", mClsConfigOptions.getCredential().getToken());
-            }
             headParameter.put("User-Agent", "cls-android-sdk-3.0.0");
             // do send http reuqest
             sendHttpRequest(mClsConfigOptions.getEndpoint()+Constants.UPLOAD_LOG_RESOURCE_URI+"?topic_id="+topic, compressedData, headParameter);
@@ -272,7 +269,8 @@ public class EventMessages {
             errorMessage = "Invalid data: " + e.getMessage();
         } catch (ResponseErrorException e) {
             deleteEvents = isDeleteEventsByCode(e.getHttpCode());
-            if (e.isClockSkewUpdated() && allowClockRetry) {
+            // 弱鉴权不签名，401 只可能是主题未开启匿名上传，无需时钟校准重试
+            if (e.isClockSkewUpdated() && allowClockRetry && authMode == AuthUtils.AuthMode.STRONG) {
                 // 401 且服务端时间与本地偏差显著：已校准签名时钟，保留日志并用新时钟重新签名重发一次
                 CLSLog.i(TAG, "clock skew detected, retry with calibrated server time offset=" + QcloudClsSignature.getServerTimeOffsetMs());
                 deleteEvents = false;

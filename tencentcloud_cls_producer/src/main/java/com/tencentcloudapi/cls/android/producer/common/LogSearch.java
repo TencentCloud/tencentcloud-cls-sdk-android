@@ -13,6 +13,10 @@ import java.util.HashMap;
 
 public class LogSearch {
     public static SearchLogResponse searchLogs(AsyncProducerConfig producerConfig, SearchLogRequest request) throws LogException {
+        if (producerConfig.isWeakAuth()) {
+            // 弱鉴权（免密）仅支持日志上报，检索仍需云 API 签名
+            throw new LogException(ErrorCodes.WEAK_AUTH_NOT_SUPPORTED, "search log requires secretId and secretKey");
+        }
         HashMap<String, String> headParameter = new HashMap<>(2);
         headParameter.put(Constants.CONST_CONTENT_TYPE, Constants.CONST_JSON);
         headParameter.put(Constants.CONST_HOST, producerConfig.getHostName());

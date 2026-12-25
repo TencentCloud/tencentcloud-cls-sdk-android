@@ -1,7 +1,9 @@
 package com.tencentcloudapi.cls.android;
 
 import com.tencentcloudapi.cls.android.producer.Callback;
+import com.tencentcloudapi.cls.android.producer.common.ErrorCodes;
 import com.tencentcloudapi.cls.android.producer.util.Args;
+import com.tencentcloudapi.cls.android.producer.util.AuthUtils;
 import com.tencentcloudapi.cls.android.producer.util.NetworkType;
 
 import java.util.LinkedHashMap;
@@ -136,6 +138,11 @@ public class ClsConfigOptions {
         Args.notNullOrEmpty(endpoint, "endpoint");
         Args.notNullOrEmpty(topicId, "topicId");
         Args.notNull(credential, "credential");
+        // 弱鉴权（免密）：填写了 uin 时必须为纯数字。不在此处读取 secretId/secretKey，避免提前触发 Credential.Updater
+        if (credential.getUin() != null && !credential.getUin().isEmpty()
+                && !AuthUtils.isValidUin(credential.getUin())) {
+            throw new IllegalArgumentException(ErrorCodes.INVALID_UIN + ": uin must be a digits-only string");
+        }
         this.topicId = topicId;
         this.credential = credential;
         if (endpoint.startsWith("http://")) {
