@@ -124,7 +124,11 @@ public class SendProducerBatchTask implements Runnable {
                     throw new LogException(ErrorCodes.WEAK_AUTH_UNAUTHORIZED,
                             "weak auth unauthorized, make sure anonymous API/SDK upload is enabled for the topic");
                 }
-                QcloudClsSignature.updateServerTimeOffset(response.GetServerTime());
+                if (QcloudClsSignature.updateServerTimeOffset(response.GetServerTime())) {
+                    // 签名时钟已显著校准：可重试，下次发送用新时钟重签
+                    throw new LogException(ErrorCodes.SIGNATURE_CLOCK_SKEW, response.GetAllHeaders().toString());
+                }
+                // 其它 401（密钥错误、过期等）不可重试
                 throw new LogException(ErrorCodes.UNAUTHORIZED_ERROR, response.GetAllHeaders().toString());
             case 500: throw new LogException(ErrorCodes.INTERNAL_SERVER_ERROR, "internal server error");
             case 429: throw new LogException(ErrorCodes.SpeedQuotaExceed, "speed quota exceed");
@@ -229,7 +233,7 @@ public class SendProducerBatchTask implements Runnable {
             LogException logException = (LogException) e;
             return (logException.GetErrorCode().equals(ErrorCodes.SendFailed) ||
                     logException.GetErrorCode().equals(ErrorCodes.SpeedQuotaExceed) ||
-                    logException.GetErrorCode().equals(ErrorCodes.UNAUTHORIZED_ERROR)
+                    logException.GetErrorCode().equals(ErrorCodes.SIGNATURE_CLOCK_SKEW)
             );
         }
         return false;

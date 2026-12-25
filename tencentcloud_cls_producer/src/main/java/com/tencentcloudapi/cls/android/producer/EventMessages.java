@@ -268,16 +268,13 @@ public class EventMessages {
         } catch (InvalidDataException e) {
             errorMessage = "Invalid data: " + e.getMessage();
         } catch (ResponseErrorException e) {
-            deleteEvents = isDeleteEventsByCode(e.getHttpCode());
-            // 弱鉴权不签名，401 只可能是主题未开启匿名上传，无需时钟校准重试
-            if (e.isClockSkewUpdated() && allowClockRetry && authMode == AuthUtils.AuthMode.STRONG) {
-                // 401 且服务端时间与本地偏差显著：已校准签名时钟，保留日志并用新时钟重新签名重发一次
+            boolean clockSkew = isClockSkew(e.getHttpCode(), e.isClockSkewUpdated(), authMode);
+            deleteEvents = isDeleteEventsByCode(e.getHttpCode()) && !clockSkew;
+            errorMessage = "ResponseErrorException: " + e.getMessage();
+            if (clockSkew && allowClockRetry) {
+                // 已校准签名时钟：保留日志并用新时钟重新签名重发一次
                 CLSLog.i(TAG, "clock skew detected, retry with calibrated server time offset=" + QcloudClsSignature.getServerTimeOffsetMs());
-                deleteEvents = false;
                 clockSkewRetry = true;
-                errorMessage = "ResponseErrorException: " + e.getMessage();
-            } else {
-                errorMessage = "ResponseErrorException: " + e.getMessage();
             }
         } catch (Exception e) {
             deleteEvents = false;
@@ -457,7 +454,8 @@ public class EventMessages {
     }
 
     /**
-     * 在服务器正常返回状态码的情况下，目前只有 (>= 500 && < 600) || 429 || 408 || 403 || 401 才不删数据
+     * 在服务器正常返回状态码的情况下，目前只有 (>= 500 && < 600) || 429 || 408 || 403 才不删数据。
+     * 401 默认删除，仅在 {@link #isClockSkew} 成立时保留（与 iOS 对齐）。
      *
      * @param httpCode 状态码
      * @return true: 删除数据，false: 不删数据
@@ -467,7 +465,16 @@ public class EventMessages {
             return false;
         }
         return httpCode != HttpURLConnection.HTTP_CLIENT_TIMEOUT && httpCode != 429
-                && httpCode != HttpURLConnection.HTTP_FORBIDDEN && httpCode != HttpURLConnection.HTTP_UNAUTHORIZED;
+                && httpCode != HttpURLConnection.HTTP_FORBIDDEN;
+    }
+
+    /**
+     * 签名时钟偏差：401 且本次 x-cls-server-time 使签名偏移发生了显著变化（超过 30 秒），且为强鉴权。
+     * 此时保留日志、用校准后的时钟重签；其它 401（密钥错误、弱鉴权未开启匿名上传等）删除日志。
+     */
+    static boolean isClockSkew(int httpCode, boolean clockSkewUpdated, AuthUtils.AuthMode authMode) {
+        return httpCode == HttpURLConnection.HTTP_UNAUTHORIZED && clockSkewUpdated
+                && authMode == AuthUtils.AuthMode.STRONG;
     }
 
     // Worker will manage the (at most single) IO thread associated with

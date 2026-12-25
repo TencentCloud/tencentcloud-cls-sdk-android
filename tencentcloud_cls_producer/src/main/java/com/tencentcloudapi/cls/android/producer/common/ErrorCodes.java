@@ -15,6 +15,7 @@ public final class ErrorCodes {
     public static final String LogSizeExceed = "LogSizeExceed";
     public static final String SendFailed = "SendFailed";
     public static final String UNAUTHORIZED_ERROR = "UnauthorizedError";
+    public static final String SIGNATURE_CLOCK_SKEW = "SignatureClockSkew";
     public static final String INVALID_UIN = "InvalidUin";
     public static final String MISS_ACCESS_KEY_ID = "MissAccessKeyId";
     public static final String WEAK_AUTH_UNAUTHORIZED = "WeakAuthUnauthorized";
