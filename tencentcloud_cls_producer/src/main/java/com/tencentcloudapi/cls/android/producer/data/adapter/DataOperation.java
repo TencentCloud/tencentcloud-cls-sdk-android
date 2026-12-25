@@ -9,18 +9,16 @@ import android.text.TextUtils;
 
 import com.tencentcloudapi.cls.android.CLSLog;
 import com.tencentcloudapi.cls.android.ClsDataAPI;
+import com.tencentcloudapi.cls.android.producer.data.ClsProviderHelper;
 
 import org.json.JSONArray;
 import org.json.JSONException;
 
-import java.io.File;
 import java.util.Map;
-import java.util.Objects;
 
 abstract class DataOperation {
     String TAG = "EventDataOperation";
     ContentResolver contentResolver;
-    private File mDatabaseFile;
     private final Context mContext;
 
     DataOperation(Context context) {
@@ -150,16 +148,14 @@ abstract class DataOperation {
      * @return ErrorCode
      */
     int deleteDataLowMemory(Uri uri) {
-        if (belowMemThreshold()) {
+        while (belowMemThreshold()) {
             CLSLog.i(TAG, "There is not enough space left on the device to store events, so will delete 100 oldest events");
             Map<String, EventData> eventsData = queryData(uri, 100);
-            if (eventsData.isEmpty() || null == eventsData.get("eventsData")) {
-                return DbParams.DB_OUT_OF_MEMORY_ERROR;
+            EventData oldest = eventsData == null ? null : eventsData.get("AllEventIds");
+            if (oldest == null || oldest.getEventIds().length() == 0) {
+                break;
             }
-            deleteData(uri, Objects.requireNonNull(eventsData.get("eventsData")).getEventIds());
-            if (queryDataCount(uri, 2) <= 0) {
-                return DbParams.DB_OUT_OF_MEMORY_ERROR;
-            }
+            deleteData(uri, oldest.getEventIds());
         }
         return 0;
     }
@@ -173,14 +169,14 @@ abstract class DataOperation {
         }
     }
 
+    /**
+     * 判断缓存是否达到上限。
+     * Android 未开启 auto_vacuum，SQLite 删除数据后不会缩小数据库文件，
+     * 因此按数据库有效页占用（page_count - freelist_count）计算，而不是文件长度。
+     */
     private boolean belowMemThreshold() {
-        if (mDatabaseFile == null) {
-            mDatabaseFile = mContext.getDatabasePath(DbParams.DATABASE_NAME);
-        }
-        if (mDatabaseFile.exists()) {
-            return mDatabaseFile.length() >= getMaxCacheSize(mContext);
-        }
-        return false;
+        long usedBytes = ClsProviderHelper.getInstance(mContext).getDatabaseUsedBytes();
+        return usedBytes >= getMaxCacheSize(mContext);
     }
 
     /**

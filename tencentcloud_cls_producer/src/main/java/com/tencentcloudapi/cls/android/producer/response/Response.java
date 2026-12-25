@@ -47,6 +47,23 @@ public class Response implements Serializable {
 	}
 
 	/**
+	 * 获取服务端返回的 x-cls-server-time（Unix 秒），用于 401 时校准签名时钟
+	 *
+	 * @return 服务端时间（秒），不存在或非法时返回 0
+	 */
+	public double GetServerTime() {
+		List<String> header = GetHeader(Constants.CONST_X_SLS_SERVER_TIME);
+		if (header.isEmpty()) {
+			return 0;
+		}
+		try {
+			return Double.parseDouble(header.get(0));
+		} catch (NumberFormatException e) {
+			return 0;
+		}
+	}
+
+	/**
 	 * Get the value of a key in the http response header, if the key is not
 	 * found, it will return empty
 	 * 

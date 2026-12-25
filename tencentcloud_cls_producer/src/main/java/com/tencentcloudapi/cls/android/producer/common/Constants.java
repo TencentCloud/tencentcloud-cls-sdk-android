@@ -41,6 +41,12 @@ public class Constants {
     public static final String CONST_AUTHORIZATION = "Authorization";
     public static final String CONST_GZIP_ENCODING = "deflate";
     public static final String CONST_X_SLS_REQUESTID = "x-cls-requestid";
+    public static final String CONST_X_SLS_SERVER_TIME = "x-cls-server-time";
+    public static final String CONST_X_CLS_TOKEN = "X-Cls-Token";
+    // 弱鉴权（免密）请求头，字面量与服务端 consts.ClsAuthMode / consts.ClsUIN 保持一致
+    public static final String CONST_X_CLS_AUTH_MODE = "x-cls-auth-mode";
+    public static final String CONST_X_CLS_UIN = "X-CLS-Uin";
+    public static final String AUTH_MODE_WEAK = "weak";
     public static final String CONST_HOST = "Host";
     public static final String CONST_MD5 = "MD5";
     public static final String UTF_8_ENCODING = "UTF-8";

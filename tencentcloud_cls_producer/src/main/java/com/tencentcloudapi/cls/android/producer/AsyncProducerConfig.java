@@ -2,8 +2,11 @@ package com.tencentcloudapi.cls.android.producer;
 
 import android.content.Context;
 
+import com.tencentcloudapi.cls.android.CLSLog;
 import com.tencentcloudapi.cls.android.producer.common.Constants;
+import com.tencentcloudapi.cls.android.producer.common.ErrorCodes;
 import com.tencentcloudapi.cls.android.producer.util.Args;
+import com.tencentcloudapi.cls.android.producer.util.AuthUtils;
 import com.tencentcloudapi.cls.android.producer.util.NetworkUtils;
 
 import javax.annotation.Nonnull;
@@ -23,6 +26,11 @@ public class AsyncProducerConfig {
     private String secretKey;
 
     private String secretToken;
+
+    /**
+     * 弱鉴权（免密）账号 ID，仅在 secretId / secretKey 未配置时生效
+     */
+    private String uin = "";
 
     private String sourceIp;
 
@@ -57,9 +65,38 @@ public class AsyncProducerConfig {
      * @param sourceIp 本机ip，
      */
     public AsyncProducerConfig(Context context, @Nonnull String endpoint, @Nonnull String secretId, @Nonnull String secretKey, String secretToken, String sourceIp) {
-        Args.notNullOrEmpty(endpoint, "endpoint");
+        this(context, endpoint, sourceIp);
         Args.notNullOrEmpty(secretId, "secretId");
         Args.notNullOrEmpty(secretKey, "secretKey");
+        this.secretId = secretId;
+        this.secretKey = secretKey;
+        this.secretToken = secretToken;
+        if (null == this.secretToken || this.secretToken.isEmpty()) {
+            this.secretToken = "";
+        }
+    }
+
+    /**
+     * 弱鉴权（免密）配置：无需 secretId / secretKey，仅凭账号 uin 上报日志。
+     * 前置条件：目标主题需开启「匿名上传」中的「API/SDK 上传日志」，否则服务端返回 401。
+     *
+     * @param context  context
+     * @param endpoint tencent cloud cls endpoint
+     * @param uin      账号 uin，纯数字字符串
+     * @param sourceIp 本机ip
+     * @return AsyncProducerConfig
+     */
+    public static AsyncProducerConfig withUin(Context context, @Nonnull String endpoint, @Nonnull String uin, String sourceIp) {
+        if (!AuthUtils.isValidUin(uin)) {
+            throw new IllegalArgumentException(ErrorCodes.INVALID_UIN + ": uin must be a digits-only string");
+        }
+        AsyncProducerConfig config = new AsyncProducerConfig(context, endpoint, sourceIp);
+        config.uin = uin;
+        return config;
+    }
+
+    private AsyncProducerConfig(Context context, String endpoint, String sourceIp) {
+        Args.notNullOrEmpty(endpoint, "endpoint");
         if (endpoint.startsWith("http://")) {
             this.hostName = endpoint.substring(7);
             this.httpType = "http://";
@@ -77,22 +114,15 @@ public class AsyncProducerConfig {
             throw new IllegalArgumentException("EndpointInvalid", new Exception("The ip address is not supported"));
         }
 
-        this.secretId = secretId;
-        this.secretKey = secretKey;
+        this.secretId = "";
+        this.secretKey = "";
+        this.secretToken = "";
         this.sourceIp = sourceIp;
         this.context = context;
 
         if (null == sourceIp) {
             this.sourceIp = "";
         }
-
-        this.secretToken = secretToken;
-        if (null == this.secretToken || this.secretToken.isEmpty()) {
-            this.secretToken = "";
-        }
-
-
-
     }
 
 
@@ -136,6 +166,22 @@ public class AsyncProducerConfig {
         return this.secretToken;
     }
     /**
+     * 获取弱鉴权（免密）账号 uin，未配置时为空字符串
+     * @return uin
+     */
+    public String getUin() {
+        return this.uin;
+    }
+
+    /**
+     * 是否为弱鉴权（免密）模式：secretId / secretKey 不齐全且配置了 uin
+     * @return boolean
+     */
+    public boolean isWeakAuth() {
+        return AuthUtils.resolveAuthMode(secretId, secretKey, uin) == AuthUtils.AuthMode.WEAK;
+    }
+
+    /**
      * 获取本机Ip， 可以是自己设置的
      * @return
      */
@@ -175,6 +221,11 @@ public class AsyncProducerConfig {
      * @param securityToken
      */
     public void resetSecurityToken(String accessKeyId, String accessKeySecret, String securityToken) {
+        // 弱鉴权模式下不使用密钥，忽略本次调用以避免静默切换鉴权模式
+        if (isWeakAuth()) {
+            CLSLog.w("AsyncProducerConfig", "resetSecurityToken ignored in weak auth mode");
+            return;
+        }
         Args.notNullOrEmpty(accessKeyId, "secretId");
         Args.notNullOrEmpty(accessKeySecret, "secretKey");
         this.secretId = accessKeyId;

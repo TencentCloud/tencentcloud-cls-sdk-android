@@ -5,11 +5,39 @@
 您需要在Android Studio工程对应模块下的build.gradle文件中增加以下依赖。
 
 ```
-    implementation(group: 'com.tencentcloudapi.cls', name: 'tencentcloud-cls-sdk-android', version: '3.0.3')
+    implementation(group: 'com.tencentcloudapi.cls', name: 'tencentcloud-cls-sdk-android', version: '3.0.6')
 ```
 ### 密钥信息
 
 secretId和secretKey为云API密钥，密钥信息获取请前往[密钥获取](https://console.cloud.tencent.com/cam/capi)。并请确保云API密钥关联的账号具有相应的[SDK上传日志权限](https://cloud.tencent.com/document/product/614/68374#.E4.BD.BF.E7.94.A8-api-.E4.B8.8A.E4.BC.A0.E6.95.B0.E6.8D.AE)
+
+### 弱鉴权（免密）上报
+
+除云 API 密钥外，SDK 还支持**弱鉴权（免密）**上报：无需 secretId / secretKey，只需填写账号 `uin` 即可上报日志。
+
+**前置条件**：目标主题必须开启「匿名上传」中的「API/SDK 上传日志」，否则服务端一律返回 `401 Unauthorized`。
+
+```java
+// ClsDataAPI
+ClsConfigOptions options = new ClsConfigOptions(endpoint, topicId, Credential.withUin("100012345678"));
+// AsyncProducerClient
+AsyncProducerConfig config = AsyncProducerConfig.withUin(context, endpoint, "100012345678", sourceIp);
+```
+
+SDK 依据凭证的填写情况自动推断鉴权模式，无需额外开关：
+
+| secretId + secretKey | uin | 鉴权模式 |
+| --- | --- | --- |
+| 已填写 | 未填写 | 强鉴权（云 API 签名） |
+| 未填写 | 已填写 | **弱鉴权（免密）**，请求头携带 `x-cls-auth-mode: weak` 与 `X-CLS-Uin` |
+| 已填写 | 已填写 | 强鉴权，`uin` 被忽略 |
+
+其他约束：
+
+- `uin` 必须为纯数字字符串，否则初始化时抛出 `IllegalArgumentException`（`InvalidUin`）。
+- secretId + secretKey 优先：两者同时填写时走强鉴权，避免安全级别被静默降低。
+- 弱鉴权仅支持日志上报，`SearchLog` 仍需云 API 密钥；弱鉴权模式下 `resetSecurityToken` 会被忽略。
+
 
 ## 参数使用说明
 
@@ -93,8 +121,8 @@ public class MainActivity extends AppCompatActivity {
 您需要在Android Studio工程对应模块下的build.gradle文件中增加以下依赖。
 
 ```
-    implementation(group: 'com.tencentcloudapi.cls', name: 'cls-network-diagnosis-reporter-android', version: '3.0.0')
-    implementation(group: 'com.tencentcloudapi.cls', name: 'tencentcloud-cls-sdk-android', version: '3.0.0')
+    implementation(group: 'com.tencentcloudapi.cls', name: 'cls-network-diagnosis-reporter-android', version: '3.0.6')
+    implementation(group: 'com.tencentcloudapi.cls', name: 'tencentcloud-cls-sdk-android', version: '3.0.6')
 ```
 
 接入Android应用的网络数据所涉及的依赖包说明如下表所示。
