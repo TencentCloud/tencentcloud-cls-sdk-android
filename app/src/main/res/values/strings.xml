@@ -31,6 +31,16 @@
         <item>MTR</item>
         <item>TCP Ping</item>
     </string-array>
+    <string name="probe_url_label">探测 URL（HTTP 或 HTTPS，可含路径）</string>
+    <string name="probe_url_hint" translatable="false">https://example.com/health</string>
+    <string name="probe_host_label">探测主机（域名或 IP 地址）</string>
+    <string name="probe_host_hint" translatable="false">example.com</string>
+    <string name="probe_port_label">TCP 端口</string>
+    <string name="probe_port_hint">1 至 65535</string>
+    <string name="probe_privacy_notice">探测目标会随日志上报。请勿输入凭据或其他敏感信息。URL 不支持用户名、密码、查询参数（?）或片段（#）；明文 HTTP 可能被系统拦截。</string>
+    <string name="invalid_probe_url">请输入含主机的 http:// 或 https:// 地址，仅支持默认端口（80 或 443）。可带路径，不能含登录信息、查询参数（?）或片段（#）。</string>
+    <string name="invalid_probe_host">请输入域名或 IP 地址，不要附带协议、路径或端口。</string>
+    <string name="invalid_probe_port">请输入 1 至 65535 之间的整数端口。</string>
     <string name="probe_action">运行一次探测</string>
     <string name="log_submitted">测试日志已提交给 SDK，等待上传回调。</string>
     <string name="log_failed">测试日志未能提交给 SDK。</string>

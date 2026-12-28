@@ -134,7 +134,62 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:minHeight="48dp"
+            android:saveEnabled="false"
             android:entries="@array/probe_types" />
+
+        <TextView
+            android:id="@+id/probe_target_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:labelFor="@id/probe_url"
+            android:text="@string/probe_url_label" />
+
+        <EditText
+            android:id="@+id/probe_url"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:hint="@string/probe_url_hint"
+            android:imeOptions="actionDone|flagNoPersonalizedLearning"
+            android:inputType="textUri|textNoSuggestions"
+            android:saveEnabled="false" />
+
+        <EditText
+            android:id="@+id/probe_host"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:hint="@string/probe_host_hint"
+            android:imeOptions="actionDone|flagNoPersonalizedLearning"
+            android:inputType="textUri|textNoSuggestions"
+            android:saveEnabled="false"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/probe_port_label"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:labelFor="@id/probe_port"
+            android:text="@string/probe_port_label"
+            android:visibility="gone" />
+
+        <EditText
+            android:id="@+id/probe_port"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:hint="@string/probe_port_hint"
+            android:imeOptions="actionDone|flagNoPersonalizedLearning"
+            android:inputType="textNoSuggestions"
+            android:saveEnabled="false"
+            android:visibility="gone" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="@string/probe_privacy_notice" />
 
         <Button
             android:id="@+id/run_probe"

@@ -29,8 +29,8 @@ import java.util.Deque;
 /** Matches the SDK's process lifetime; callbacks never retain an Activity. */
 final class DemoSession {
     static final DemoSession INSTANCE = new DemoSession();
-    private static final String HOST = "ap-guangzhou-open.cls.tencentcs.com";
-    private static final String ENDPOINT = "https://" + HOST;
+    static final String HOST = "ap-guangzhou-open.cls.tencentcs.com";
+    static final String ENDPOINT = "https://" + HOST;
     private static final long PROBE_TIMEOUT_MS = 45_000L;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Deque<String> entries = new ArrayDeque<>();
@@ -88,7 +88,7 @@ final class DemoSession {
         }
     }
 
-    void runProbe(int selection, String label) {
+    void runProbe(int selection, String label, ProbeTarget target) {
         if (!canProbe()) return;
         Runnable timeout = () -> {
             probeTimeout = null;
@@ -100,43 +100,46 @@ final class DemoSession {
         INetworkDiagnosis.Callback callback = response -> main.post(() -> {
             if (probeTimeout == timeout) finishProbe(describe(label, response));
         });
-        INetworkDiagnosis diagnosis = CLSNetworkDiagnosis.getInstance();
         try {
-            switch (selection) {
-                case 0:
-                    INetworkDiagnosis.HttpRequest http = request(new INetworkDiagnosis.HttpRequest());
-                    http.domain = ENDPOINT;
-                    http.headerOnly = true;
-                    http.downloadBytesLimit = 1024;
-                    diagnosis.http(http, callback);
-                    break;
-                case 1:
-                    diagnosis.dns(request(new INetworkDiagnosis.DnsRequest()), callback);
-                    break;
-                case 2:
-                    diagnosis.ping(request(new INetworkDiagnosis.PingRequest()), callback);
-                    break;
-                case 3:
-                    INetworkDiagnosis.MtrRequest mtr = request(new INetworkDiagnosis.MtrRequest());
-                    mtr.protocol = INetworkDiagnosis.MtrRequest.Protocol.ICMP;
-                    mtr.maxTTL = 12;
-                    diagnosis.mtr(mtr, callback);
-                    break;
-                case 4:
-                    INetworkDiagnosis.TcpPingRequest tcp = request(new INetworkDiagnosis.TcpPingRequest());
-                    tcp.port = 443;
-                    diagnosis.tcpPing(tcp, callback);
-                    break;
-                default:
-                    finishProbe(app.getString(R.string.probe_failed, label));
-            }
+            dispatchProbe(CLSNetworkDiagnosis.getInstance(), selection, target, callback);
         } catch (RuntimeException | LinkageError e) {
             finishProbe(app.getString(R.string.probe_failed, label));
         }
     }
 
-    private static <T extends INetworkDiagnosis.PingRequest> T request(T request) {
-        request.domain = HOST;
+    static void dispatchProbe(INetworkDiagnosis diagnosis, int selection, ProbeTarget target,
+                              INetworkDiagnosis.Callback callback) {
+        switch (selection) {
+            case ProbeTarget.HTTP:
+                INetworkDiagnosis.HttpRequest http = request(new INetworkDiagnosis.HttpRequest(), target);
+                http.headerOnly = true;
+                http.downloadBytesLimit = 1024;
+                diagnosis.http(http, callback);
+                break;
+            case 1:
+                diagnosis.dns(request(new INetworkDiagnosis.DnsRequest(), target), callback);
+                break;
+            case 2:
+                diagnosis.ping(request(new INetworkDiagnosis.PingRequest(), target), callback);
+                break;
+            case 3:
+                INetworkDiagnosis.MtrRequest mtr = request(new INetworkDiagnosis.MtrRequest(), target);
+                mtr.protocol = INetworkDiagnosis.MtrRequest.Protocol.ICMP;
+                mtr.maxTTL = 12;
+                diagnosis.mtr(mtr, callback);
+                break;
+            case ProbeTarget.TCP:
+                INetworkDiagnosis.TcpPingRequest tcp = request(new INetworkDiagnosis.TcpPingRequest(), target);
+                tcp.port = target.port;
+                diagnosis.tcpPing(tcp, callback);
+                break;
+            default:
+                throw new IllegalArgumentException("Unknown probe type");
+        }
+    }
+
+    private static <T extends INetworkDiagnosis.PingRequest> T request(T request, ProbeTarget target) {
+        request.domain = target.address;
         request.multiplePortsDetect = false;
         request.maxTimes = 1;
         request.timeout = 3000;
