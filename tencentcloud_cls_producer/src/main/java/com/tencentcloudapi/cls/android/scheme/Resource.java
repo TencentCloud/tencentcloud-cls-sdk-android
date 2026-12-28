@@ -8,6 +8,7 @@ import android.os.Build;
 import android.text.TextUtils;
 import android.util.Pair;
 
+import com.tencentcloudapi.cls.android.BuildConfig;
 import com.tencentcloudapi.cls.android.utils.JSONUtils;
 
 import org.json.JSONArray;
@@ -38,7 +39,7 @@ public class Resource {
         DEFAULT.add("host.name", Build.HOST);
         DEFAULT.add("host.type", Build.TYPE);
         DEFAULT.add("host.arch", Build.CPU_ABI + (TextUtils.isEmpty(Build.CPU_ABI2) ? "" : (", " + Build.CPU_ABI2)));
-        DEFAULT.add("cls.sdk.version", "3.0.6");
+        DEFAULT.add("cls.sdk.version", BuildConfig.SDK_VERSION);
     }
 
     Resource() {

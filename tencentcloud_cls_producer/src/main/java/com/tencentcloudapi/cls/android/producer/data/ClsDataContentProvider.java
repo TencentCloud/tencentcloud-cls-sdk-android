@@ -12,28 +12,34 @@ import com.tencentcloudapi.cls.android.producer.data.adapter.DbParams;
 
 public class ClsDataContentProvider extends ContentProvider {
     private static final String TAG = "ClsDataContentProvider";
-    private static final UriMatcher uriMatcher = new UriMatcher(UriMatcher.NO_MATCH);
+    private final UriMatcher uriMatcher = new UriMatcher(UriMatcher.NO_MATCH);
     private ClsProviderHelper mProviderHelper;
 
 
     @Override
     public boolean onCreate() {
-        try {
-            Context context = getContext();
-            if (context != null) {
-                mProviderHelper = ClsProviderHelper.getInstance(context);
-                mProviderHelper.appendUri(uriMatcher, context.getPackageName() + ".ClsDataContentProvider");
-            }
-        } catch (Exception e) {
-            CLSLog.e(TAG, e.getMessage());
+        Context context = getContext();
+        if (context == null) {
+            return false;
         }
+        mProviderHelper = new ClsProviderHelper(context);
+        mProviderHelper.appendUri(uriMatcher, context.getPackageName() + ".ClsDataContentProvider");
         return true;
+    }
+
+    @Override
+    public void shutdown() {
+        if (mProviderHelper != null) {
+            mProviderHelper.close();
+        }
     }
 
     @Override
     public int bulkInsert(Uri uri, ContentValues[] values) {
         try {
-            return mProviderHelper.bulkInsert(uri, values);
+            if (uriMatcher.match(uri) == ClsProviderHelper.URI_CODE.EVENTS) {
+                return mProviderHelper.bulkInsert(uri, values);
+            }
         } catch (Exception e) {
             CLSLog.e(TAG, e.getMessage());
         }
@@ -62,20 +68,10 @@ public class ClsDataContentProvider extends ContentProvider {
 
     @Override
     public Uri insert(Uri uri, ContentValues values) {
-        // 不处理 values = null 或者 values 为空的情况
-        if (values == null || values.size() == 0) {
-            return uri;
+        if (values == null || values.size() == 0 || uriMatcher.match(uri) != ClsProviderHelper.URI_CODE.EVENTS) {
+            return null;
         }
-        try {
-            int code = uriMatcher.match(uri);
-            if (code == ClsProviderHelper.URI_CODE.EVENTS) {
-                return mProviderHelper.insertEvent(uri, values);
-            }
-            return uri;
-        } catch (Exception e) {
-            CLSLog.e(TAG, e.getMessage());
-        }
-        return uri;
+        return mProviderHelper.insertEvent(uri, values);
     }
 
     @Override

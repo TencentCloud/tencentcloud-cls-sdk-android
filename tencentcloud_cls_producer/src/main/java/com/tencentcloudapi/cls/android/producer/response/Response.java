@@ -35,15 +35,8 @@ public class Response implements Serializable {
 	 * @return request id
 	 */
 	public String GetRequestId() {
-		List<String> header = GetHeader("X-Cls-Requestid");
-		if (header.isEmpty()) {
-			List<String> header2 = GetHeader(Constants.CONST_X_SLS_REQUESTID);
-			if (!header2.isEmpty()) {
-				return header2.get(0);
-			}
-			return  "";
-		}
-		return header.get(0);
+		List<String> header = GetHeader(Constants.CONST_X_SLS_REQUESTID);
+		return header.isEmpty() ? "" : header.get(0);
 	}
 
 	/**
@@ -53,11 +46,12 @@ public class Response implements Serializable {
 	 */
 	public double GetServerTime() {
 		List<String> header = GetHeader(Constants.CONST_X_SLS_SERVER_TIME);
-		if (header.isEmpty()) {
+		if (header.isEmpty() || header.get(0) == null) {
 			return 0;
 		}
 		try {
-			return Double.parseDouble(header.get(0));
+			double seconds = Double.parseDouble(header.get(0));
+			return seconds > 0 && !Double.isInfinite(seconds) ? seconds : 0;
 		} catch (NumberFormatException e) {
 			return 0;
 		}
@@ -72,11 +66,16 @@ public class Response implements Serializable {
 	 * @return the value of the key
 	 */
 	public List<String> GetHeader(String key) {
-		if (mHeaders.containsKey(key)) {
-			return mHeaders.get(key);
-		} else {
-			return new ArrayList<>();
+		List<String> header = mHeaders.get(key);
+		if (header != null) {
+			return header;
 		}
+		for (Map.Entry<String, List<String>> entry : mHeaders.entrySet()) {
+			if (key != null && key.equalsIgnoreCase(entry.getKey()) && entry.getValue() != null) {
+				return entry.getValue();
+			}
+		}
+		return new ArrayList<>();
 	}
 
 	/**

@@ -34,7 +34,7 @@ SDK 依据凭证的填写情况自动推断鉴权模式，无需额外开关：
 
 其他约束：
 
-- `uin` 必须为纯数字字符串，否则初始化时抛出 `IllegalArgumentException`（`InvalidUin`）。
+- 显式调用 `withUin` 或 `Credential.setUin` 时，`uin` 必须为非空的十进制数字串（最多 20 位，值不超过 `18446744073709551615`），否则立即抛出 `IllegalArgumentException`（`InvalidUin`）。无效更新不会覆盖原值。强鉴权不需要设置 `uin`。
 - secretId + secretKey 优先：两者同时填写时走强鉴权，避免安全级别被静默降低。
 - 弱鉴权仅支持日志上报，`SearchLog` 仍需云 API 密钥；弱鉴权模式下 `resetSecurityToken` 会被忽略。
 

@@ -17,16 +17,14 @@ public final class DatabaseUsage {
      * @param pageCount      PRAGMA page_count
      * @param freelistCount  PRAGMA freelist_count
      * @param pageSize       PRAGMA page_size
-     * @return 占用字节数，非法输入返回 0，溢出时返回 Long.MAX_VALUE
+     * @return 占用字节数，溢出时返回 Long.MAX_VALUE
+     * @throws IllegalArgumentException 页统计不可用或不一致时，不将其当作空数据库
      */
     public static long usedBytes(long pageCount, long freelistCount, long pageSize) {
-        if (pageCount <= 0 || pageSize <= 0) {
-            return 0;
+        if (pageCount <= 0 || pageSize <= 0 || freelistCount < 0 || freelistCount >= pageCount) {
+            throw new IllegalArgumentException("Invalid SQLite page statistics");
         }
-        long usedPages = pageCount - Math.max(0, freelistCount);
-        if (usedPages <= 0) {
-            return 0;
-        }
+        long usedPages = pageCount - freelistCount;
         if (usedPages > Long.MAX_VALUE / pageSize) {
             return Long.MAX_VALUE;
         }

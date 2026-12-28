@@ -1,9 +1,13 @@
 package com.tencentcloudapi.cls.android.producer.util;
 
+import com.tencentcloudapi.cls.android.producer.common.Constants;
+
 import org.junit.After;
 import org.junit.Test;
 
 import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -30,6 +34,25 @@ public class QcloudClsSignatureTest {
         long end = Long.parseLong(signTime.split(";")[1]);
         assertTrue("start should use calibrated server time, was " + start, Math.abs(start - (serverTimeSec - 60)) < 5);
         assertTrue("end should use calibrated server time, was " + end, Math.abs(end - (serverTimeSec + 300)) < 5);
+    }
+
+    @Test
+    public void calibrationDuringSigningDoesNotChangeTheCapturedClock() throws Exception {
+        long now = System.currentTimeMillis() / 1000;
+        long server = now + 3600;
+        Map<String, String> headers = new HashMap<String, String>() {
+            @Override public Set<Map.Entry<String, String>> entrySet() {
+                // 构造签名的过程中，另一个请求先收到了 401。
+                QcloudClsSignature.updateServerTimeOffset(server);
+                return super.entrySet();
+            }
+        };
+        AuthUtils.RequestAuth auth = AuthUtils.applyRequestAuth("POST", "/structuredlog", new HashMap<>(),
+                headers, "id", "key", "", "", 300000);
+        String window = extractParam(headers.get(Constants.CONST_AUTHORIZATION), "q-sign-time");
+        long start = Long.parseLong(window.split(";")[0]);
+        assertTrue(Math.abs(start - (now - 60)) < 5);
+        assertTrue(auth.shouldRetryUnauthorized(server));
     }
 
     @Test

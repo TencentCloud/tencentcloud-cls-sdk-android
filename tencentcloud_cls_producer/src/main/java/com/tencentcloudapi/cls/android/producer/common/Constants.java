@@ -1,10 +1,13 @@
 package com.tencentcloudapi.cls.android.producer.common;
 
+import com.tencentcloudapi.cls.android.BuildConfig;
 
 /**
  * @author farmerx
  */
 public class Constants {
+    public static final String SDK_USER_AGENT = "cls-android-sdk-" + BuildConfig.SDK_VERSION;
+
     public enum CompressType {
         NONE(""),
         LZ4(Constants.CONST_LZ4),

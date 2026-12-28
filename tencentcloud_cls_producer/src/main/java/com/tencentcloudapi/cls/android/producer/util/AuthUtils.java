@@ -1,6 +1,7 @@
 package com.tencentcloudapi.cls.android.producer.util;
 
 import com.tencentcloudapi.cls.android.producer.common.Constants;
+import com.tencentcloudapi.cls.android.producer.common.ErrorCodes;
 
 import java.io.UnsupportedEncodingException;
 import java.math.BigInteger;
@@ -62,6 +63,33 @@ public final class AuthUtils {
         return new BigInteger(uin).compareTo(MAX_UINT64) <= 0;
     }
 
+    public static String requireValidUin(String uin) {
+        if (!isValidUin(uin)) {
+            throw new IllegalArgumentException(ErrorCodes.INVALID_UIN + ": uin must be a digits-only uint64");
+        }
+        return uin;
+    }
+
+    /** 鉴权模式与本次请求实际用于签名的时钟偏移。 */
+    public static final class RequestAuth {
+        private final AuthMode mode;
+        private final long signedOffsetMs;
+
+        private RequestAuth(AuthMode mode, long signedOffsetMs) {
+            this.mode = mode;
+            this.signedOffsetMs = signedOffsetMs;
+        }
+
+        public AuthMode getMode() {
+            return mode;
+        }
+
+        /** 仅用于 401 响应：弱鉴权不校时，强鉴权按本次签名时钟判断是否应重签。 */
+        public boolean shouldRetryUnauthorized(double serverTimeSec) {
+            return mode == AuthMode.STRONG && QcloudClsSignature.calibrateForRequest(serverTimeSec, signedOffsetMs);
+        }
+    }
+
     /**
      * 按鉴权模式向 headers 写入鉴权相关请求头。必须在写入其它 x- 前缀头之前调用，以保持签名覆盖范围不变。
      *
@@ -71,11 +99,19 @@ public final class AuthUtils {
                                             Map<String, String> headers, String secretId, String secretKey,
                                             String token, String uin, long expireMillisecond)
             throws UnsupportedEncodingException {
+        return applyRequestAuth(method, path, urlParams, headers, secretId, secretKey, token, uin, expireMillisecond).getMode();
+    }
+
+    public static RequestAuth applyRequestAuth(String method, String path, Map<String, String> urlParams,
+                                               Map<String, String> headers, String secretId, String secretKey,
+                                               String token, String uin, long expireMillisecond)
+            throws UnsupportedEncodingException {
         AuthMode mode = resolveAuthMode(secretId, secretKey, uin);
+        long signedOffsetMs = QcloudClsSignature.getServerTimeOffsetMs();
         switch (mode) {
             case STRONG:
                 String signature = QcloudClsSignature.buildSignature(secretId, secretKey, method, path,
-                        urlParams, headers, expireMillisecond);
+                        urlParams, headers, expireMillisecond, signedOffsetMs);
                 headers.put(Constants.CONST_AUTHORIZATION, signature);
                 if (!isEmpty(token)) {
                     headers.put(Constants.CONST_X_CLS_TOKEN, token);
@@ -83,13 +119,13 @@ public final class AuthUtils {
                 break;
             case WEAK:
                 // 弱鉴权（免密）：只带明文身份头，不计算签名、不带 Authorization/Token
+                headers.put(Constants.CONST_X_CLS_UIN, requireValidUin(uin));
                 headers.put(Constants.CONST_X_CLS_AUTH_MODE, Constants.AUTH_MODE_WEAK);
-                headers.put(Constants.CONST_X_CLS_UIN, uin);
                 break;
             default:
                 break;
         }
-        return mode;
+        return new RequestAuth(mode, signedOffsetMs);
     }
 
     private static boolean isEmpty(String s) {

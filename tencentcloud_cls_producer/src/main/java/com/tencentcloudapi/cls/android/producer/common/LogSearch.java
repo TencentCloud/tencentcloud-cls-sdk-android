@@ -1,5 +1,6 @@
 package com.tencentcloudapi.cls.android.producer.common;
 
+import com.tencentcloudapi.cls.android.BuildConfig;
 import com.tencentcloudapi.cls.android.producer.AsyncProducerConfig;
 import com.tencentcloudapi.cls.android.producer.http.client.Sender;
 import com.tencentcloudapi.cls.android.producer.http.comm.HttpMethod;
@@ -33,7 +34,7 @@ public class LogSearch {
             headParameter.put("X-Cls-Token", producerConfig.getSecretToken());
         }
 
-        headParameter.put("android-sdk-version", "1.0.5");
+        headParameter.put("android-sdk-version", BuildConfig.SDK_VERSION);
 
         String endPointUrl = producerConfig.getHttpType() + producerConfig.getHostName()+ Constants.SEARCH_LOG_RESOURCE_URI;
         SearchLogResponse response;

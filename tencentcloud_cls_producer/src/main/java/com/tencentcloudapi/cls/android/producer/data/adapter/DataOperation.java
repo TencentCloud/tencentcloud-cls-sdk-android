@@ -5,11 +5,9 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
-import android.text.TextUtils;
 
 import com.tencentcloudapi.cls.android.CLSLog;
 import com.tencentcloudapi.cls.android.ClsDataAPI;
-import com.tencentcloudapi.cls.android.producer.data.ClsProviderHelper;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -43,8 +41,6 @@ abstract class DataOperation {
     /**
      * query data
      */
-    abstract Map<String, EventData> queryData(Uri uri, int limit);
-
     abstract Map<String, EventData> queryData(Uri uri, boolean is_instant_event, int limit);
 
     /**
@@ -141,42 +137,16 @@ abstract class DataOperation {
         }
     }
 
-    /**
-     * delete data when db is full
-     *
-     * @param uri URI
-     * @return ErrorCode
-     */
-    int deleteDataLowMemory(Uri uri) {
-        while (belowMemThreshold()) {
-            CLSLog.i(TAG, "There is not enough space left on the device to store events, so will delete 100 oldest events");
-            Map<String, EventData> eventsData = queryData(uri, 100);
-            EventData oldest = eventsData == null ? null : eventsData.get("AllEventIds");
-            if (oldest == null || oldest.getEventIds().length() == 0) {
-                break;
-            }
-            deleteData(uri, oldest.getEventIds());
-        }
-        return 0;
-    }
-
-    private long getMaxCacheSize(Context context) {
+    Uri getInsertUri(Uri uri) {
+        ClsDataAPI sdk;
         try {
-            return ClsDataAPI.sharedInstance(context).getClsConfigOptions().getMaxCacheSize();
-        } catch (Exception e) {
-            CLSLog.printStackTrace(e);
-            return 32 * 1024 * 1024;
+            sdk = ClsDataAPI.sharedInstance(mContext);
+        } catch (RuntimeException notInitialized) {
+            // Standalone DbAdapter callers have no SDK configuration; the provider applies its default.
+            return uri;
         }
-    }
-
-    /**
-     * 判断缓存是否达到上限。
-     * Android 未开启 auto_vacuum，SQLite 删除数据后不会缩小数据库文件，
-     * 因此按数据库有效页占用（page_count - freelist_count）计算，而不是文件长度。
-     */
-    private boolean belowMemThreshold() {
-        long usedBytes = ClsProviderHelper.getInstance(mContext).getDatabaseUsedBytes();
-        return usedBytes >= getMaxCacheSize(mContext);
+        long limit = sdk.getClsConfigOptions().getMaxCacheSize();
+        return uri.buildUpon().appendQueryParameter(DbParams.PARAM_MAX_CACHE_BYTES, Long.toString(limit)).build();
     }
 
     /**

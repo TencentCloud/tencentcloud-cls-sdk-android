@@ -2,6 +2,7 @@ package com.tencentcloudapi.cls.android.producer.util;
 
 import com.tencentcloudapi.cls.android.ClsConfigOptions;
 import com.tencentcloudapi.cls.android.Credential;
+import com.tencentcloudapi.cls.android.producer.AsyncProducerConfig;
 import com.tencentcloudapi.cls.android.producer.common.Constants;
 
 import org.junit.Test;
@@ -87,6 +88,46 @@ public class AuthUtilsTest {
 
         try {
             new ClsConfigOptions("ap-guangzhou.cls.tencentcs.com", "topic", Credential.withUin("10001234567a"));
+            fail("invalid uin should be rejected");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().startsWith("InvalidUin"));
+        }
+    }
+
+    @Test
+    public void explicitWeakAuthRejectsInvalidUinWithoutChangingCredential() {
+        String endpoint = "cls.example.com";
+        Credential credential = Credential.withUin(UIN);
+        ClsConfigOptions options = new ClsConfigOptions(endpoint, "topic", credential);
+        for (String invalid : new String[]{null, "", "abc", "18446744073709551616"}) {
+            expectInvalidUin(() -> Credential.withUin(invalid));
+            expectInvalidUin(() -> AsyncProducerConfig.withUin(null, endpoint, invalid, null));
+            expectInvalidUin(() -> credential.setUin(invalid));
+            assertEquals(UIN, options.getCredential().getUin());
+        }
+        AsyncProducerConfig asyncConfig = AsyncProducerConfig.withUin(null, endpoint, UIN, null);
+        assertTrue(asyncConfig.isWeakAuth());
+        assertEquals(UIN, asyncConfig.getUin());
+        credential.setUin("42");
+        assertEquals("42", options.getCredential().getUin());
+        assertNull(new ClsConfigOptions(endpoint, "topic", new Credential()).getCredential().getUin());
+    }
+
+    @Test
+    public void weakHeadersRejectInvalidUin() throws Exception {
+        Map<String, String> headers = baseHeaders();
+        try {
+            AuthUtils.applyAuthHeaders("POST", "/structuredlog", params(), headers, "", "", "", "bad", 300000);
+            fail("invalid uin should be rejected before sending");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().startsWith("InvalidUin"));
+            assertNull(headers.get(Constants.CONST_X_CLS_UIN));
+        }
+    }
+
+    private static void expectInvalidUin(Runnable action) {
+        try {
+            action.run();
             fail("invalid uin should be rejected");
         } catch (IllegalArgumentException expected) {
             assertTrue(expected.getMessage().startsWith("InvalidUin"));

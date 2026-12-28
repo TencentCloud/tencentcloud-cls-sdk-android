@@ -1,5 +1,7 @@
 package com.tencentcloudapi.cls.android;
 
+import com.tencentcloudapi.cls.android.producer.util.AuthUtils;
+
 public class Credential {
     private String secretId;
     private String secretKey;
@@ -49,7 +51,7 @@ public class Credential {
     }
 
     public void setUin(String uin) {
-        this.uin = uin;
+        this.uin = AuthUtils.requireValidUin(uin);
     }
 
     public Updater getUpdater() {

@@ -131,8 +131,7 @@ public class ClsDataAPI {
                     try {
                         int ret = mMessages.addLogEvent(data);
                         if (ret < 0) {
-                            String error = "Failed to enqueue the event: " + data;
-                            CLSLog.i("CLSDataAPI trackLog", error);
+                            CLSLog.i("CLSDataAPI trackLog", "Failed to enqueue the event, code=" + ret);
                         }
                     } catch (Exception e) {
                         CLSLog.printStackTrace(e);

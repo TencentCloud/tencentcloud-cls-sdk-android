@@ -16,7 +16,6 @@ import com.tencentcloudapi.cls.android.exceptions.ConnectErrorException;
 import com.tencentcloudapi.cls.android.exceptions.InvalidDataException;
 import com.tencentcloudapi.cls.android.exceptions.ResponseErrorException;
 import com.tencentcloudapi.cls.android.producer.common.Constants;
-import com.tencentcloudapi.cls.android.producer.common.LogException;
 import com.tencentcloudapi.cls.android.producer.common.Logs;
 import com.tencentcloudapi.cls.android.producer.data.adapter.DbAdapter;
 import com.tencentcloudapi.cls.android.producer.data.adapter.DbParams;
@@ -32,13 +31,11 @@ import org.json.JSONArray;
 
 import java.io.BufferedOutputStream;
 import java.io.ByteArrayOutputStream;
-import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -205,7 +202,7 @@ public class EventMessages {
         return true;
     }
 
-    private boolean deleteInvalidEvents(JSONArray eventIds, boolean is_instant_event) {
+    private boolean cleanupEvents(JSONArray eventIds, boolean is_instant_event) {
         int count = 0;
         boolean isContinue = true;
         try {
@@ -219,96 +216,82 @@ public class EventMessages {
     }
 
     private boolean sendEvents(String topic, JSONArray eventIds, Logs.LogGroup.Builder logGroupBuilder, boolean is_instant_event) {
-        return sendEvents(topic, eventIds, logGroupBuilder, is_instant_event, true);
+        if (!uploadEvents(topic, logGroupBuilder, producerHash, mClsConfigOptions,
+                path -> (HttpURLConnection) new URL(path).openConnection())) {
+            BATCH_ID.decrementAndGet();
+            return false;
+        }
+        return cleanupEvents(eventIds, is_instant_event);
     }
 
-    private boolean sendEvents(String topic, JSONArray eventIds, Logs.LogGroup.Builder logGroupBuilder, boolean is_instant_event, boolean allowClockRetry) {
-        boolean isContinue = true;
+    interface ConnectionFactory {
+        HttpURLConnection open(String path) throws IOException;
+    }
+
+    // 只在最终结果确定后回调。返回 true 表示成功或永久错误，可以清理这批事件。
+    static boolean uploadEvents(String topic, Logs.LogGroup.Builder logGroupBuilder, String producerHash,
+                                ClsConfigOptions config, ConnectionFactory connections) {
         boolean deleteEvents = true;
-        boolean clockSkewRetry = false;
-        AuthUtils.AuthMode authMode = AuthUtils.AuthMode.NONE;
         String errorMessage = null;
         try {
-            Logs.LogGroupList.Builder grpList = Logs.LogGroupList.newBuilder();
-            byte[] compressedData;
+            byte[] body;
             try {
                 logGroupBuilder.setContextFlow(Utils.generatePackageId(producerHash, BATCH_ID));
-                // 增加tag
-                for (Map.Entry<String, String> entry : mClsConfigOptions.getTag().entrySet()) {
+                for (Map.Entry<String, String> entry : config.getTag().entrySet()) {
                     logGroupBuilder.addLogTags(Logs.LogTag.newBuilder().setKey(entry.getKey()).setValue(entry.getValue()));
                 }
-                // 内容压缩
-                compressedData = LZ4Encoder.compressToLhLz4Chunk(grpList.addLogGroupList(logGroupBuilder).build().toByteArray());
-                // 构造请求header 头
+                body = LZ4Encoder.compressToLhLz4Chunk(Logs.LogGroupList.newBuilder()
+                        .addLogGroupList(logGroupBuilder).build().toByteArray());
             } catch (Exception e) {
                 throw new InvalidDataException(e.getMessage());
             }
-            HashMap<String, String> headParameter = new HashMap<>(3);
-            headParameter.put(Constants.CONST_CONTENT_LENGTH, String.valueOf(compressedData.length));
-            headParameter.put(Constants.CONST_CONTENT_TYPE, Constants.CONST_PROTO_BUF);
-            headParameter.put(Constants.CONST_HOST, mClsConfigOptions.getHost());
-            HashMap<String, String> urlParameter = new HashMap<>(1);
-            urlParameter.put(Constants.TOPIC_ID, topic);
-            // 强鉴权（secretId + secretKey 齐全）计算签名；否则填写了 uin 时走弱鉴权（免密）
-            Credential credential = mClsConfigOptions.getCredential();
-            authMode = AuthUtils.applyAuthHeaders(
-                    HttpMethod.POST.toString(),
-                    Constants.UPLOAD_LOG_RESOURCE_URI,
-                    urlParameter, headParameter,
-                    credential.getSecretId(), credential.getSecretKey(), credential.getToken(), credential.getUin(),
-                    86400000);
-            headParameter.put("x-cls-compress-type", "lz4");
-            headParameter.put("x-cls-add-source", "1");
-            headParameter.put("User-Agent", "cls-android-sdk-3.0.0");
-            // do send http reuqest
-            sendHttpRequest(mClsConfigOptions.getEndpoint()+Constants.UPLOAD_LOG_RESOURCE_URI+"?topic_id="+topic, compressedData, headParameter);
-        }catch (ConnectErrorException e) {
+            HashMap<String, String> params = new HashMap<>(1);
+            params.put(Constants.TOPIC_ID, topic);
+            String path = config.getEndpoint() + Constants.UPLOAD_LOG_RESOURCE_URI + "?topic_id=" + topic;
+            for (int attempt = 0; attempt < 2; attempt++) {
+                HashMap<String, String> headers = new HashMap<>();
+                headers.put(Constants.CONST_CONTENT_LENGTH, String.valueOf(body.length));
+                headers.put(Constants.CONST_CONTENT_TYPE, Constants.CONST_PROTO_BUF);
+                headers.put(Constants.CONST_HOST, config.getHost());
+                Credential credential = config.getCredential();
+                AuthUtils.RequestAuth auth = AuthUtils.applyRequestAuth(HttpMethod.POST.toString(),
+                        Constants.UPLOAD_LOG_RESOURCE_URI, params, headers, credential.getSecretId(),
+                        credential.getSecretKey(), credential.getToken(), credential.getUin(), 86400000);
+                headers.put("x-cls-compress-type", "lz4");
+                headers.put("x-cls-add-source", "1");
+                headers.put("User-Agent", Constants.SDK_USER_AGENT);
+                try {
+                    sendHttpRequest(connections, path, body, headers, auth);
+                    break;
+                } catch (ResponseErrorException e) {
+                    if (!e.isClockSkewUpdated() || attempt > 0) {
+                        throw e;
+                    }
+                    CLSLog.i(TAG, "clock skew detected, retry with calibrated server time offset=" + QcloudClsSignature.getServerTimeOffsetMs());
+                }
+            }
+        } catch (ConnectErrorException e) {
             deleteEvents = false;
             errorMessage = "Connection error: " + e.getMessage();
         } catch (InvalidDataException e) {
             errorMessage = "Invalid data: " + e.getMessage();
         } catch (ResponseErrorException e) {
-            boolean clockSkew = isClockSkew(e.getHttpCode(), e.isClockSkewUpdated(), authMode);
-            deleteEvents = isDeleteEventsByCode(e.getHttpCode()) && !clockSkew;
+            deleteEvents = isDeleteEventsByCode(e.getHttpCode()) && !e.isClockSkewUpdated();
             errorMessage = "ResponseErrorException: " + e.getMessage();
-            if (clockSkew && allowClockRetry) {
-                // 已校准签名时钟：保留日志并用新时钟重新签名重发一次
-                CLSLog.i(TAG, "clock skew detected, retry with calibrated server time offset=" + QcloudClsSignature.getServerTimeOffsetMs());
-                clockSkewRetry = true;
-            }
         } catch (Exception e) {
             deleteEvents = false;
             errorMessage = "Exception: " + e.getMessage();
-        } finally {
-            if (!TextUtils.isEmpty(errorMessage)) {
-                if (null != mClsConfigOptions.getCallback()) {
-                    mClsConfigOptions.getCallback().onCompletion(TrackLogEventCallBack.FAIL, errorMessage);
-                }
-                CLSLog.i(TAG, errorMessage);
-            } else {
-                if (null != mClsConfigOptions.getCallback()) {
-                    mClsConfigOptions.getCallback().onCompletion(TrackLogEventCallBack.SUCCESS, "success");
-                }
-            }
-            if (deleteEvents) {
-                int count = 100;
-                try {
-                    count = mDbAdapter.cleanupEvents(eventIds, is_instant_event);
-                } catch (Exception e) {
-                    CLSLog.printStackTrace(e);
-                    isContinue = false;
-                    CLSLog.i(TAG,"Failed to clean up events");
-                }
-                CLSLog.i(TAG, String.format(Locale.CHINA, "Events flushed. [left = %d]", count));
-            } else {
-                BATCH_ID.decrementAndGet();
-                isContinue = false;
-            }
         }
-        if (clockSkewRetry) {
-            return sendEvents(topic, eventIds, logGroupBuilder, is_instant_event, false);
+        TrackLogEventCallBack callback = config.getCallback();
+        if (errorMessage != null) {
+            CLSLog.i(TAG, errorMessage);
+            if (callback != null) {
+                callback.onCompletion(TrackLogEventCallBack.FAIL, errorMessage);
+            }
+        } else if (callback != null) {
+            callback.onCompletion(TrackLogEventCallBack.SUCCESS, "success");
         }
-        return isContinue;
+        return deleteEvents;
     }
 
     private void sendData(boolean is_instant_event)  {
@@ -332,7 +315,7 @@ public class EventMessages {
                     continue;
                 }
                 if (key.equals("InvalidIds")) {
-                    deleteInvalidEvents(eventIds, is_instant_event);
+                    cleanupEvents(eventIds, is_instant_event);
                     continue;
                 }
                 String topic = key;
@@ -347,18 +330,14 @@ public class EventMessages {
     }
 
     @SuppressLint("DefaultLocale")
-    private void sendHttpRequest(String path, byte[] body,  Map<String, String> headers) throws ConnectErrorException, ResponseErrorException {
+    private static void sendHttpRequest(ConnectionFactory connections, String path, byte[] body,
+                                        Map<String, String> headers, AuthUtils.RequestAuth auth)
+            throws ConnectErrorException, ResponseErrorException {
         HttpURLConnection connection = null;
-        InputStream in = null;
         OutputStream out = null;
         BufferedOutputStream bout = null;
         try {
-            final URL url = new URL(path);
-            connection = (HttpURLConnection) url.openConnection();
-            if (connection == null) {
-                CLSLog.i(TAG, String.format("can not connect %s, it shouldn't happen", url));
-                return;
-            }
+            connection = connections.open(path);
             connection.setDoOutput(true);
             connection.setRequestMethod("POST");
             //设置连接超时时间
@@ -374,37 +353,27 @@ public class EventMessages {
             bout.flush();
 
             int responseCode = connection.getResponseCode();
-            String serverTime = connection.getHeaderField(Constants.CONST_X_SLS_SERVER_TIME);
-            boolean clockSkewUpdated = false;
-            if (responseCode == HttpURLConnection.HTTP_UNAUTHORIZED && !TextUtils.isEmpty(serverTime)) {
-                try {
-                    clockSkewUpdated = QcloudClsSignature.updateServerTimeOffset(Double.parseDouble(serverTime));
-                } catch (NumberFormatException e) {
-                    CLSLog.i(TAG, "invalid x-cls-server-time: " + serverTime);
+            boolean clockSkew = false;
+            if (responseCode == HttpURLConnection.HTTP_UNAUTHORIZED) {
+                String serverTime = connection.getHeaderField(Constants.CONST_X_SLS_SERVER_TIME);
+                if (serverTime != null) {
+                    try {
+                        clockSkew = auth.shouldRetryUnauthorized(Double.parseDouble(serverTime));
+                    } catch (NumberFormatException e) {
+                        CLSLog.i(TAG, "invalid x-cls-server-time");
+                    }
                 }
             }
-            try {
-                in = connection.getInputStream();
-            } catch (FileNotFoundException e) {
-                in = connection.getErrorStream();
-            }
-            byte[] responseBody = slurp(in);
             String requestID = connection.getHeaderField(Constants.CONST_X_SLS_REQUESTID);
-
-            in.close();
-            in = null;
-
-            String response = new String(responseBody, StandardCharsets.UTF_8);
-            CLSLog.i("CLS.SendHttpRequest", String.format("ret_code: %d, request_id: %s, ret_content: %s", responseCode, requestID, response));
+            CLSLog.i("CLS.SendHttpRequest", String.format("ret_code: %d, request_id: %s", responseCode, requestID));
             if (responseCode < HttpURLConnection.HTTP_OK || responseCode >= HttpURLConnection.HTTP_MULT_CHOICE) {
-                // 校验错误
-                throw new ResponseErrorException(String.format("flush failure with response '%s', the response code is '%d', request id is '%s'",
-                        response, responseCode, requestID), responseCode, clockSkewUpdated);
+                throw new ResponseErrorException(String.format("flush failure, response code '%d', request id '%s'",
+                        responseCode, requestID), responseCode, clockSkew);
             }
         } catch (IOException e) {
             throw new ConnectErrorException(e);
         } finally {
-            closeStream(bout, out, in, connection);
+            closeStream(bout, out, null, connection);
         }
     }
 
@@ -455,7 +424,7 @@ public class EventMessages {
 
     /**
      * 在服务器正常返回状态码的情况下，目前只有 (>= 500 && < 600) || 429 || 408 || 403 才不删数据。
-     * 401 默认删除，仅在 {@link #isClockSkew} 成立时保留（与 iOS 对齐）。
+     * 401 默认删除，强鉴权请求的签名时钟明显偏离服务端时例外。
      *
      * @param httpCode 状态码
      * @return true: 删除数据，false: 不删数据
@@ -466,15 +435,6 @@ public class EventMessages {
         }
         return httpCode != HttpURLConnection.HTTP_CLIENT_TIMEOUT && httpCode != 429
                 && httpCode != HttpURLConnection.HTTP_FORBIDDEN;
-    }
-
-    /**
-     * 签名时钟偏差：401 且本次 x-cls-server-time 使签名偏移发生了显著变化（超过 30 秒），且为强鉴权。
-     * 此时保留日志、用校准后的时钟重签；其它 401（密钥错误、弱鉴权未开启匿名上传等）删除日志。
-     */
-    static boolean isClockSkew(int httpCode, boolean clockSkewUpdated, AuthUtils.AuthMode authMode) {
-        return httpCode == HttpURLConnection.HTTP_UNAUTHORIZED && clockSkewUpdated
-                && authMode == AuthUtils.AuthMode.STRONG;
     }
 
     // Worker will manage the (at most single) IO thread associated with

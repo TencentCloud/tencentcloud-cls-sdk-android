@@ -4,7 +4,6 @@ import android.content.Context;
 
 import com.tencentcloudapi.cls.android.CLSLog;
 import com.tencentcloudapi.cls.android.producer.common.Constants;
-import com.tencentcloudapi.cls.android.producer.common.ErrorCodes;
 import com.tencentcloudapi.cls.android.producer.util.Args;
 import com.tencentcloudapi.cls.android.producer.util.AuthUtils;
 import com.tencentcloudapi.cls.android.producer.util.NetworkUtils;
@@ -87,9 +86,7 @@ public class AsyncProducerConfig {
      * @return AsyncProducerConfig
      */
     public static AsyncProducerConfig withUin(Context context, @Nonnull String endpoint, @Nonnull String uin, String sourceIp) {
-        if (!AuthUtils.isValidUin(uin)) {
-            throw new IllegalArgumentException(ErrorCodes.INVALID_UIN + ": uin must be a digits-only string");
-        }
+        AuthUtils.requireValidUin(uin);
         AsyncProducerConfig config = new AsyncProducerConfig(context, endpoint, sourceIp);
         config.uin = uin;
         return config;

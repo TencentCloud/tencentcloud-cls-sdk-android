@@ -3,6 +3,7 @@ package com.tencentcloudapi.cls.android.producer.data.adapter;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertThrows;
 
 public class DatabaseUsageTest {
 
@@ -17,13 +18,13 @@ public class DatabaseUsageTest {
     }
 
     @Test
-    public void usedBytes_handlesEmptyAndInvalidValues() {
-        assertEquals(0L, DatabaseUsage.usedBytes(0, 0, 4096));
-        assertEquals(0L, DatabaseUsage.usedBytes(-1, 0, 4096));
-        assertEquals(0L, DatabaseUsage.usedBytes(10, 100, 4096));
-        assertEquals(10L * 4096L, DatabaseUsage.usedBytes(10, -5, 4096));
-        assertEquals(0L, DatabaseUsage.usedBytes(10, 0, 0));
-        assertEquals(0L, DatabaseUsage.usedBytes(10, 0, -4096));
+    public void usedBytes_rejectsMissingOrInconsistentStatistics() {
+        long[][] invalid = {{0, 0, 4096}, {-1, 0, 4096}, {10, 10, 4096}, {10, 100, 4096},
+                {10, -5, 4096}, {10, 0, 0}, {10, 0, -4096}};
+        for (long[] stats : invalid) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> DatabaseUsage.usedBytes(stats[0], stats[1], stats[2]));
+        }
     }
 
     @Test

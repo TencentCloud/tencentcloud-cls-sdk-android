@@ -1,7 +1,7 @@
 package com.tencentcloudapi.cls.android.exceptions;
 
 public class ResponseErrorException extends Exception {
-    private int httpCode;
+    private final int httpCode;
     private boolean clockSkewUpdated;
 
     public ResponseErrorException(String error, int httpCode) {
@@ -23,6 +23,7 @@ public class ResponseErrorException extends Exception {
         return this.httpCode;
     }
 
+    /** 为兼容保留方法名：相对本次签名的偏移明显，即使由其它并发请求先完成校时也返回 true。 */
     public boolean isClockSkewUpdated() {
         return clockSkewUpdated;
     }
