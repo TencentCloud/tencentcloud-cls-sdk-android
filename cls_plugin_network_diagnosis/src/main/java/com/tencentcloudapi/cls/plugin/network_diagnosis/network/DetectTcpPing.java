@@ -30,10 +30,29 @@ public class DetectTcpPing {
         return i.getHostAddress();
     }
 
+    private JSONObject buildFailure(TcpPingConfig config, String connectionType, JSONObject netInfo,
+                                    int code, IOException error) throws JSONException {
+        JSONObject result = new JSONObject();
+        result.put("domain", config.domain);
+        result.put("port", config.port);
+        result.put("interface", connectionType);
+        result.put("netInfo", netInfo);
+        result.put("errCode", code);
+        result.put("errMsg", error.getMessage());
+        return result;
+    }
+
+    @SuppressLint("DefaultLocale")
     public JSONObject doDetectTcpPing(String taskId, String connectionType, Network network, JSONObject netInfo, TcpPingConfig config) {
         try {
             long dnsStart = System.nanoTime();
-            String ip = getIp(config.domain);
+            String ip;
+            try {
+                ip = getIp(config.domain);
+            } catch (UnknownHostException e) {
+                CLSLog.printStackTrace(e);
+                return buildFailure(config, connectionType, netInfo, UnknownHost, e);
+            }
             long dnsEnd = System.nanoTime();
             float dnsTime = (float) (dnsEnd-dnsStart)/1000000;
             InetSocketAddress server = new InetSocketAddress(ip, config.port);
@@ -52,12 +71,10 @@ public class DetectTcpPing {
                         code = UnknownHost;
                     }
                     if (i == 0) {
-                        JSONObject o = new JSONObject();
-                        o.put("domain", config.domain);
-                        o.put("errCode", code);
-                        o.put("errMsg", e.getMessage());
-                        // 返回结果
-                        return o;
+                        JSONObject result = buildFailure(config, connectionType, netInfo, code, e);
+                        result.put("host_ip", ip);
+                        result.put("dnsTime", String.format("%.2f", dnsTime));
+                        return result;
                     } else {
                         dropped++;
                     }
@@ -79,17 +96,6 @@ public class DetectTcpPing {
                 }
             }
             return buildResult(taskId, connectionType, netInfo, config, ip, times, index, dropped, dnsTime);
-        } catch (UnknownHostException e) {
-            CLSLog.printStackTrace(e);
-            int code = UnknownHost;
-            try {
-                JSONObject o = new JSONObject();
-                o.put("domain", config.domain);
-                o.put("errCode", code);
-                o.put("errMsg", e.getMessage());
-                return o;
-            } catch (Exception ignored) {
-            }
         } catch (Throwable e) {
             // 兼容捕获 Error（如 OOM、UnsatisfiedLinkError），避免探测线程因未捕异常直接终止
            CLSLog.printStackTrace(e);

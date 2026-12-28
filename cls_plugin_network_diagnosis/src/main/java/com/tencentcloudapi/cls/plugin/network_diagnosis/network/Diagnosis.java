@@ -65,12 +65,22 @@ public class Diagnosis {
         return ct == ConnectionType.CONNECTION_2G || ct == ConnectionType.CONNECTION_3G || ct == ConnectionType.CONNECTION_4G || ct == ConnectionType.CONNECTION_5G || ct == ConnectionType.CONNECTION_UNKNOWN_CELLULAR;
     }
 
-    private static void directCallback(DetectConfig config, int errorCode, String errorMessage) {
+    private static void noNetworkCallback(DetectConfig config, ConnectionType defaultType, String errorMessage) {
         if (config.callback != null) {
             try {
+                // The default network may still be connected, but none was selected for this probe.
+                String none = Channel.stringConnectionType(ConnectionType.CONNECTION_NONE);
+                JSONObject netInfo = new JSONObject();
+                netInfo.put("defaultNet", Channel.stringConnectionType(defaultType));
+                netInfo.put("usedNet", none);
                 JSONObject o = new JSONObject();
                 o.put("domain", config.domain);
-                o.put("errCode", errorCode);
+                o.put("interface", none);
+                o.put("netInfo", netInfo);
+                if (config instanceof TcpPingConfig) {
+                    o.put("port", ((TcpPingConfig) config).port);
+                }
+                o.put("errCode", -9004);
                 o.put("errMsg", errorMessage);
                 config.callback.onComplete(o);
             } catch (JSONException e) {
@@ -119,7 +129,7 @@ public class Diagnosis {
         }
     }
 
-    private interface DetectionFunc {
+    interface DetectionFunc {
         void detection(String taskId, String connectionType, Network network, JSONObject netInfo, Object config, long netId, String interfaceName);
     }
 
@@ -129,72 +139,30 @@ public class Diagnosis {
 
 
     @SuppressLint({"NewApi"})
-    private static void startDetect(final DetectionFunc func, final Object config, String taskId) {
+    private static void startDetect(final DetectionFunc func, final DetectConfig config, String taskId) {
         try {
+            Channel.ConnectivityManagerDelegate cmd = new Channel.ConnectivityManagerDelegate(Utils.getApplication().getApplicationContext());
             if (taskId == null || taskId.isEmpty()) {
                 taskId = UUID.randomUUID().toString();
             }
             if (Build.VERSION.SDK_INT < 23) {
-                Channel.ConnectivityManagerDelegate cmd = new Channel.ConnectivityManagerDelegate(Utils.getApplication().getApplicationContext());
                 Channel.NetworkState netState = cmd.getNetworkStateBak();
                 Channel.ConnectionType ctype = Channel.getConnectionType(netState.isConnected(), netState.getNetworkType(), netState.getNetworkSubType());
                 JSONObject netInfo = cmd.getNetInfoBak();
                 OverLayDetect(func, taskId, Channel.stringConnectionType(ctype), null, netInfo, config, -1L, "");
             } else {
-                boolean hasCellular = false;
-                final Channel.ConnectivityManagerDelegate cmd = new Channel.ConnectivityManagerDelegate(Utils.getApplication().getApplicationContext());
                 Channel.NetworkState networkState = cmd.getNetworkState();
-                Channel.ConnectionType connectionType = Channel.getConnectionType(networkState.isConnected(), networkState.getNetworkType(), networkState.getNetworkSubType());
-                DetectConfig dc = (DetectConfig) config;
-                if (dc.multiplePortsDetect && !isCellularNetwork(connectionType)) {
-                    Network[] nets = Channel.getAllNetworks();
-                    if (nets.length == 0) {
-                        directCallback((DetectConfig) config, -9004, "NONE valid Network");
-                    } else {
-                        int detectNetworkNum = 0;
-                        for (Network n : nets) {
-                            Channel.NetworkState ns = cmd.getNetworkState(n);
-                            Channel.ConnectionType ct = Channel.getConnectionType(ns.isConnected(), ns.getNetworkType(), ns.getNetworkSubType());
-                            long netId = Channel.networkToNetId(n);
-                            String interfaceName = cmd.getInterfaceName(n);
-                            if (!cmd.hasInternetCapability(n)) {
-                                CLSLog.d(TAG, "not has internet capability");
-                            } else {
-                                if (ct == ConnectionType.CONNECTION_WIFI) {
-                                    netId = -1L;
-                                } else if (ct != ConnectionType.CONNECTION_VPN && ct != ConnectionType.CONNECTION_ETHERNET) {
-                                    if (ct != ConnectionType.CONNECTION_2G && ct != ConnectionType.CONNECTION_3G && ct != ConnectionType.CONNECTION_4G && ct != ConnectionType.CONNECTION_5G && ct != ConnectionType.CONNECTION_UNKNOWN_CELLULAR) {
-                                        continue;
-                                    }
-                                    hasCellular = true;
-                                }
-                                if (!ns.isConnected()) {
-                                    CLSLog.w(TAG, "startDetect connection type " + ct + " is not active");
-                                } else {
-                                    String ctType = Channel.stringConnectionType(ct);
-                                    JSONObject netInfo = cmd.getNetInfo(n, netId);
-                                    netInfo.put("dns", cmd.getDnsServers(n));
-                                    OverLayDetect(func, taskId, ctType, n, netInfo, config, netId, interfaceName);
-                                    ++detectNetworkNum;
-                                }
-                            }
-                        }
-
-                        if (0 == detectNetworkNum) {
-                            CLSLog.w(TAG, "all network are invalid");
-                            directCallback((DetectConfig) config, -9004, "all network are invalid");
-                        }
-                    }
+                ConnectionType defaultType = Channel.getConnectionType(networkState.isConnected(), networkState.getNetworkType(), networkState.getNetworkSubType());
+                if (config.multiplePortsDetect && !isCellularNetwork(defaultType)) {
+                    detectOnAvailableNetworks(func, taskId, config, cmd, defaultType);
+                } else if (cmd.getDefaultNetId() == -1L) {
+                    noNetworkCallback(config, defaultType, "current network NONE");
                 } else {
-                    if (cmd.getDefaultNetId() == -1L) {
-                        directCallback(dc, -9004, "current network NONE");
-                    } else {
-                        Network network = cmd.getDefaultNetwork();
-                        long netId = cmd.getDefaultNetId();
-                        JSONObject netInfo = cmd.getNetInfo(network, netId);
-                        netInfo.put("dns", cmd.getDnsServers(network));
-                        OverLayDetect(func, taskId, Channel.stringConnectionType(connectionType), network, netInfo, config, netId, cmd.getInterfaceName(network));
-                    }
+                    Network network = cmd.getDefaultNetwork();
+                    long netId = cmd.getDefaultNetId();
+                    JSONObject netInfo = cmd.getNetInfo(network, netId);
+                    netInfo.put("dns", cmd.getDnsServers(network));
+                    OverLayDetect(func, taskId, Channel.stringConnectionType(defaultType), network, netInfo, config, netId, cmd.getInterfaceName(network));
                 }
             }
         } catch (Throwable e) {
@@ -202,6 +170,33 @@ public class Diagnosis {
         }
     }
 
+
+    @SuppressLint({"NewApi"})
+    static void detectOnAvailableNetworks(DetectionFunc func, String taskId, DetectConfig config,
+                                          Channel.ConnectivityManagerDelegate cmd, ConnectionType defaultType) throws JSONException {
+        Network[] networks = cmd.getAllNetworks();
+        boolean detected = false;
+        for (Network network : networks) {
+            if (!cmd.hasInternetCapability(network)) {
+                CLSLog.d(TAG, "not has internet capability");
+                continue;
+            }
+            Channel.NetworkState state = cmd.getNetworkState(network);
+            ConnectionType type = Channel.getConnectionType(state.isConnected(), state.getNetworkType(), state.getNetworkSubType());
+            if (type != ConnectionType.CONNECTION_WIFI && type != ConnectionType.CONNECTION_VPN
+                    && type != ConnectionType.CONNECTION_ETHERNET && !isCellularNetwork(type)) {
+                continue;
+            }
+            long netId = type == ConnectionType.CONNECTION_WIFI ? -1L : Channel.networkToNetId(network);
+            JSONObject netInfo = cmd.getNetInfo(network, netId);
+            netInfo.put("dns", cmd.getDnsServers(network));
+            OverLayDetect(func, taskId, Channel.stringConnectionType(type), network, netInfo, config, netId, cmd.getInterfaceName(network));
+            detected = true;
+        }
+        if (!detected) {
+            noNetworkCallback(config, defaultType, networks.length == 0 ? "NONE valid Network" : "all network are invalid");
+        }
+    }
 
     @SuppressLint({"NewApi"})
     public static void startPing(DetectConfig config) {
@@ -410,7 +405,12 @@ public class Diagnosis {
                             resultJson.put("host", config.domain);
                             resultJson.put("max_paths", config.maxPaths);
                             resultJson.put("type", protocol);
-//                        resultJson.put("interface", connectionType);
+                            // Early native failures (e.g. socket binding) can omit the interface.
+                            if ((resultJson.optInt("errCode") != 0 || resultJson.optInt("bindFailed") != 0
+                                    || resultJson.optBoolean("bindFailed"))
+                                    && (resultJson.isNull("interface") || resultJson.optString("interface").isEmpty())) {
+                                resultJson.put("interface", connectionType);
+                            }
                             config.callback.onComplete(resultJson);
 
                         }

@@ -49,7 +49,7 @@ public class DetectHttpPing {
         try {
             String url = config.url;
             SSLContext ctx = null;
-            HttpEventListener listener = new HttpEventListener(config, netInfo);
+            HttpEventListener listener = new HttpEventListener(config, netInfo, connectionType);
             OkHttpClient client = null;
             X509TrustManager trustManager = null;
             SSLContext sslContext = null;
