@@ -50,14 +50,41 @@ public class Diagnosis {
 
     private static native String MtrDetect(String target, String protocol, int maxTtl, int timeout, int times, int prefer, String interface_name, SocketBinder binder);
 
+    static final int NATIVE_LIBRARY_UNAVAILABLE = -9005;
+
+    interface NativeLibrary {
+        void load();
+    }
+
+    static volatile NativeLibrary nativeLibrary = () -> System.loadLibrary("clsnetworkdiagnosis");
+
     private static boolean loadLib() {
         try {
-            System.loadLibrary("clsnetworkdiagnosis");
+            nativeLibrary.load();
             return true;
         } catch (Throwable e) {
             CLSLog.e(TAG, e.getMessage());
             return false;
         }
+    }
+
+    // Ping/DNS/MTR run in native code: report a failure instead of never completing the callback.
+    private static boolean ensureNativeLibrary(DetectConfig config, String targetField) {
+        if (loadLib()) {
+            return true;
+        }
+        if (config.callback != null) {
+            try {
+                JSONObject o = new JSONObject();
+                o.put(targetField, config.domain);
+                o.put("errCode", NATIVE_LIBRARY_UNAVAILABLE);
+                o.put("errMsg", "native diagnosis library unavailable");
+                config.callback.onComplete(o);
+            } catch (JSONException e) {
+                CLSLog.printStackTrace(e);
+            }
+        }
+        return false;
     }
 
 
@@ -271,8 +298,8 @@ public class Diagnosis {
     }
 
     @SuppressLint({"NewApi"})
-    private static void statPingInner(PingConfig config) {
-        if (loadLib()) {
+    static void statPingInner(PingConfig config) {
+        if (ensureNativeLibrary(config, "host")) {
             config.domain = fixDomain(config.domain);
             startDetect(new DetectionFunc() {
                 public void detection(String taskId, String connectionType, Network network, JSONObject netInfo, Object oConfig, long netId, String interfaceName) {
@@ -314,8 +341,8 @@ public class Diagnosis {
     }
 
     @SuppressLint({"NewApi"})
-    private static void statDnsInner(DnsConfig config) {
-        if (loadLib()) {
+    static void statDnsInner(DnsConfig config) {
+        if (ensureNativeLibrary(config, "domain")) {
             config.domain = fixDomain(config.domain);
             startDetect(new DetectionFunc() {
                 public void detection(String taskId, String connectionType, Network network, JSONObject netInfo, Object oConfig, long netId, String interfaceName) {
@@ -371,8 +398,8 @@ public class Diagnosis {
     }
 
     @SuppressLint({"NewApi"})
-    private static void startMtrInner(MtrConfig config) {
-        if (loadLib()) {
+    static void startMtrInner(MtrConfig config) {
+        if (ensureNativeLibrary(config, "host")) {
             config.domain = fixDomain(config.domain);
             startDetect(new DetectionFunc() {
                 public void detection(String taskId, String connectionType, Network network, JSONObject netInfo, Object oConfig, long netId, String interfaceName) {

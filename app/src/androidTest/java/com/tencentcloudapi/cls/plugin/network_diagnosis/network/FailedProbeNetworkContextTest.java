@@ -142,4 +142,34 @@ public class FailedProbeNetworkContextTest {
             }
         }
     }
+
+    @Test
+    public void unavailableNativeLibraryCompletesEachNativeProbeOnceWithAFailure() throws Exception {
+        Diagnosis.NativeLibrary original = Diagnosis.nativeLibrary;
+        // Simulate a missing ABI without touching the packaged library or starting a probe.
+        Diagnosis.nativeLibrary = () -> { throw new UnsatisfiedLinkError("missing for test"); };
+        try {
+            BlockingQueue<JSONObject> results = new ArrayBlockingQueue<>(3);
+            Diagnosis.statPingInner(new PingConfig("ping", "ping.example.invalid", 1, 1000, results::add));
+            Diagnosis.statDnsInner(new DnsConfig("dns", null, "dns.example.invalid", "A", 1000, results::add, ""));
+            MtrConfig mtr = new MtrConfig("mtr", "mtr.example.invalid", 3, 1, 1, 1000, results::add, "");
+            assertEquals("all", mtr.protocol); // Both protocols would otherwise run: still one failure.
+            Diagnosis.startMtrInner(mtr);
+
+            assertNativeFailure(results.remove(), "host", "ping.example.invalid");
+            assertNativeFailure(results.remove(), "domain", "dns.example.invalid");
+            assertNativeFailure(results.remove(), "host", "mtr.example.invalid");
+            assertTrue(results.isEmpty());
+        } finally {
+            Diagnosis.nativeLibrary = original;
+        }
+        original.load(); // The production loader still finds the packaged library.
+    }
+
+    private static void assertNativeFailure(JSONObject result, String targetField, String target) throws Exception {
+        assertEquals(Diagnosis.NATIVE_LIBRARY_UNAVAILABLE, result.getInt("errCode"));
+        assertEquals(target, result.getString(targetField));
+        assertFalse(result.getString("errMsg").isEmpty());
+        assertEquals(3, result.length());
+    }
 }
