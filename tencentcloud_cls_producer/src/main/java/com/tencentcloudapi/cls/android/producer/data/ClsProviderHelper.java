@@ -17,18 +17,10 @@ import com.tencentcloudapi.cls.android.producer.data.adapter.DbParams;
 public class ClsProviderHelper {
     private static final String OLDEST_EVENTS = "_id IN (SELECT _id FROM " + DbParams.TABLE_EVENTS
             + " ORDER BY " + DbParams.KEY_CREATED_AT + " ASC, _id ASC LIMIT 100)";
-    private static ClsProviderHelper INSTANCE;
     private final ClsDataDBHelper mDbHelper;
 
     ClsProviderHelper(Context context) {
         mDbHelper = new ClsDataDBHelper(context);
-    }
-
-    public static synchronized ClsProviderHelper getInstance(Context context) {
-        if (INSTANCE == null) {
-            INSTANCE = new ClsProviderHelper(context.getApplicationContext());
-        }
-        return INSTANCE;
     }
 
     public void appendUri(UriMatcher uriMatcher, String authority) {
