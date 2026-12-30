@@ -35,15 +35,26 @@ public class Response implements Serializable {
 	 * @return request id
 	 */
 	public String GetRequestId() {
-		List<String> header = GetHeader("X-Cls-Requestid");
-		if (header.isEmpty()) {
-			List<String> header2 = GetHeader(Constants.CONST_X_SLS_REQUESTID);
-			if (!header2.isEmpty()) {
-				return header2.get(0);
-			}
-			return  "";
+		List<String> header = GetHeader(Constants.CONST_X_SLS_REQUESTID);
+		return header.isEmpty() ? "" : header.get(0);
+	}
+
+	/**
+	 * 获取服务端返回的 x-cls-server-time（Unix 秒），用于 401 时校准签名时钟
+	 *
+	 * @return 服务端时间（秒），不存在或非法时返回 0
+	 */
+	public double GetServerTime() {
+		List<String> header = GetHeader(Constants.CONST_X_SLS_SERVER_TIME);
+		if (header.isEmpty() || header.get(0) == null) {
+			return 0;
 		}
-		return header.get(0);
+		try {
+			double seconds = Double.parseDouble(header.get(0));
+			return seconds > 0 && !Double.isInfinite(seconds) ? seconds : 0;
+		} catch (NumberFormatException e) {
+			return 0;
+		}
 	}
 
 	/**
@@ -55,11 +66,16 @@ public class Response implements Serializable {
 	 * @return the value of the key
 	 */
 	public List<String> GetHeader(String key) {
-		if (mHeaders.containsKey(key)) {
-			return mHeaders.get(key);
-		} else {
-			return new ArrayList<>();
+		List<String> header = mHeaders.get(key);
+		if (header != null) {
+			return header;
 		}
+		for (Map.Entry<String, List<String>> entry : mHeaders.entrySet()) {
+			if (key != null && key.equalsIgnoreCase(entry.getKey()) && entry.getValue() != null) {
+				return entry.getValue();
+			}
+		}
+		return new ArrayList<>();
 	}
 
 	/**

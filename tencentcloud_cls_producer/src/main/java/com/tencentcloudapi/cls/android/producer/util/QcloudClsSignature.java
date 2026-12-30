@@ -76,18 +76,63 @@ public class QcloudClsSignature {
         return strBuilder.toString();
     }
 
-    private static String buildTimeStr(long expireMillsecond) {
-        StringBuilder strBuilder = new StringBuilder();
-        long startTime = System.currentTimeMillis() / 1000 - 60;
-        long endTime = (System.currentTimeMillis() + expireMillsecond) / 1000;
-        strBuilder.append(startTime).append(";").append(endTime);
-        //return "1510109254;1510109314";
-        return strBuilder.toString();
+    private static final long MIN_SIGNIFICANT_OFFSET_CHANGE_MS = 30_000L;
+    private static volatile long serverTimeOffsetMs = 0L;
+
+    /**
+     * 使用服务端返回的时间更新签名时钟偏移；仅当偏移变化超过 30 秒时更新并返回 true。
+     *
+     * @param serverTimeSec 服务端时间（Unix 秒，可带小数），来自 401 响应的 x-cls-server-time
+     * @return true 表示偏移已更新，需要保留日志并重新签名重试
+     */
+    public static synchronized boolean updateServerTimeOffset(double serverTimeSec) {
+        return calibrateForRequest(serverTimeSec, serverTimeOffsetMs);
+    }
+
+    // 判断的是本次签名的时钟，而不是其它在途请求可能已经更新的全局时钟。
+    static synchronized boolean calibrateForRequest(double serverTimeSec, long signedOffsetMs) {
+        if (!(serverTimeSec > 0 && serverTimeSec < Long.MAX_VALUE / 1000.0)) {
+            return false;
+        }
+        long candidateOffsetMs = (long) (serverTimeSec * 1000.0) - System.currentTimeMillis();
+        if (Math.abs(candidateOffsetMs - signedOffsetMs) <= MIN_SIGNIFICANT_OFFSET_CHANGE_MS) {
+            return false;
+        }
+        if (Math.abs(candidateOffsetMs - serverTimeOffsetMs) > MIN_SIGNIFICANT_OFFSET_CHANGE_MS) {
+            serverTimeOffsetMs = candidateOffsetMs;
+        }
+        return true;
+    }
+
+    public static long getServerTimeOffsetMs() {
+        return serverTimeOffsetMs;
+    }
+
+    public static void resetServerTimeOffset() {
+        serverTimeOffsetMs = 0L;
+    }
+
+    /**
+     * 当前签名时间窗口（秒），使用校准后的时钟计算。
+     */
+    public static long[] getSignWindowSeconds(long expireMillisecond) {
+        return getSignWindowSeconds(expireMillisecond, serverTimeOffsetMs);
+    }
+
+    private static long[] getSignWindowSeconds(long expireMillisecond, long signedOffsetMs) {
+        long nowMs = System.currentTimeMillis() + signedOffsetMs;
+        return new long[]{nowMs / 1000 - 60, (nowMs + expireMillisecond) / 1000};
     }
 
     public static String buildSignature(String secretId, String secretKey, String method, String path,
                                         Map<String, String> paramMap, Map<String, String> headerMap, long expireMillsecond)
             throws UnsupportedEncodingException {
+        return buildSignature(secretId, secretKey, method, path, paramMap, headerMap, expireMillsecond, serverTimeOffsetMs);
+    }
+
+    static String buildSignature(String secretId, String secretKey, String method, String path,
+                                 Map<String, String> paramMap, Map<String, String> headerMap, long expireMillsecond,
+                                 long signedOffsetMs) throws UnsupportedEncodingException {
 
         Map<String, String> signHeaders = buildSignHeaders(headerMap);
         TreeMap<String, String> sortedSignHeaders = new TreeMap<>();
@@ -98,8 +143,9 @@ public class QcloudClsSignature {
 
         String qHeaderListStr = buildSignMemberStr(sortedSignHeaders);
         String qUrlParamListStr = buildSignMemberStr(sortedParams);
-        String qKeyTimeStr, qSignTimeStr;
-        qKeyTimeStr = qSignTimeStr = buildTimeStr(expireMillsecond);
+        long[] window = getSignWindowSeconds(expireMillsecond, signedOffsetMs);
+        String qSignTimeStr = window[0] + ";" + window[1];
+        String qKeyTimeStr = qSignTimeStr;
         String signKey = DigestUtils.hamcSha1(qKeyTimeStr.getBytes(), secretKey.getBytes());
         String formatMethod = method.toLowerCase();
         String formatParameters = formatMapToStr(sortedParams);

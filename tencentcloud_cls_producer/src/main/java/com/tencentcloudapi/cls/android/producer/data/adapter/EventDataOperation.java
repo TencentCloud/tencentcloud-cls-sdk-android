@@ -5,6 +5,7 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteBlobTooBigException;
 import android.database.sqlite.SQLiteException;
+import android.database.sqlite.SQLiteFullException;
 import android.net.Uri;
 import android.text.TextUtils;
 import android.util.Base64;
@@ -26,37 +27,24 @@ class EventDataOperation extends DataOperation {
 
     @Override
     int insertData(Uri uri, String event) {
-        try {
-            if (deleteDataLowMemory(uri) != 0) {
-                return DbParams.DB_OUT_OF_MEMORY_ERROR;
-            }
-            ContentValues cv = new ContentValues();
-            cv.put(DbParams.KEY_DATA, event);
-            cv.put(DbParams.KEY_CREATED_AT, System.currentTimeMillis());
-            cv.put(DbParams.KEY_IS_INSTANT_EVENT, 0);
-            contentResolver.insert(uri, cv);
-        } catch (Throwable e) {
-            CLSLog.i(TAG, e.getMessage());
-        }
-        return 0;
+        ContentValues cv = new ContentValues();
+        cv.put(DbParams.KEY_DATA, event);
+        cv.put(DbParams.KEY_CREATED_AT, System.currentTimeMillis());
+        cv.put(DbParams.KEY_IS_INSTANT_EVENT, 0);
+        return insertData(uri, cv);
     }
 
     @Override
     int insertData(Uri uri, ContentValues contentValues) {
         try {
-            if (deleteDataLowMemory(uri) != 0) {
-                return DbParams.DB_OUT_OF_MEMORY_ERROR;
-            }
-            contentResolver.insert(uri, contentValues);
+            return contentResolver.insert(getInsertUri(uri), contentValues) == null ? DbParams.DB_UPDATE_ERROR : 0;
+        } catch (SQLiteFullException e) {
+            CLSLog.printStackTrace(e);
+            return DbParams.DB_OUT_OF_MEMORY_ERROR;
         } catch (Exception e) {
             CLSLog.printStackTrace(e);
+            return DbParams.DB_UPDATE_ERROR;
         }
-        return 0;
-    }
-
-    @Override
-    Map<String, EventData> queryData(Uri uri, int limit) {
-        return queryData(uri, false, limit);
     }
 
     @Override

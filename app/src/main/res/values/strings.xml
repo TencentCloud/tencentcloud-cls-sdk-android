@@ -1,3 +1,59 @@
 <resources>
     <string name="app_name">tencentcloud-cls-sdk-android</string>
+    <string name="demo_title">CLS SDK 手动验证</string>
+
+    <string name="config_section">1. 配置日志主题</string>
+    <string name="config_prerequisite">本页使用弱鉴权，无需输入密钥。请先在广州地域的目标日志主题中开启「匿名上传」下的「API/SDK 上传日志」。</string>
+    <string name="endpoint_label">接入地址（固定广州）</string>
+    <string name="demo_endpoint" translatable="false">https://ap-guangzhou-open.cls.tencentcs.com</string>
+    <string name="topic_label">日志主题 ID（Topic ID）</string>
+    <string name="topic_hint">输入含连字符的 36 位 UUID</string>
+    <string name="uin_label">账号 UIN</string>
+    <string name="uin_hint">输入数字账号，最多 20 位</string>
+    <string name="session_note">配置不保存。初始化仅对当前进程有效；如需更换配置，请结束应用进程后重新打开。</string>
+    <string name="initialize_action">初始化 SDK</string>
+    <string name="ready">状态：SDK 已初始化</string>
+    <string name="not_ready">状态：SDK 未初始化</string>
+    <string name="invalid_topic">请输入完整的 Topic ID（UUID），保留全部 4 个连字符。</string>
+    <string name="invalid_uin">UIN 必须是 1 至 20 位十进制数字，且不超过 18446744073709551615。</string>
+    <string name="init_failed">SDK 初始化失败。</string>
+    <string name="plugin_failed">网络探测插件初始化失败。</string>
+    <string name="initialized">已完成 SDK 初始化。</string>
+
+    <string name="action_section">2. 运行验证</string>
+    <string name="upload_notice">发送测试日志或运行网络探测都可能在目标 CLS 主题中产生实际日志。</string>
+    <string name="send_log_action">发送一条测试日志</string>
+    <string name="probe_type_label">网络探测类型</string>
+    <string-array name="probe_types" translatable="false">
+        <item>HTTP</item>
+        <item>DNS</item>
+        <item>Ping</item>
+        <item>MTR</item>
+        <item>TCP Ping</item>
+    </string-array>
+    <string name="probe_url_label">探测 URL（HTTP 或 HTTPS，可含路径）</string>
+    <string name="probe_url_hint" translatable="false">https://example.com/health</string>
+    <string name="probe_host_label">探测主机（域名或 IP 地址）</string>
+    <string name="probe_host_hint" translatable="false">example.com</string>
+    <string name="probe_port_label">TCP 端口</string>
+    <string name="probe_port_hint">1 至 65535</string>
+    <string name="probe_privacy_notice">探测目标会随日志上报。请勿输入凭据或其他敏感信息。URL 不支持用户名、密码、查询参数（?）或片段（#）；明文 HTTP 可能被系统拦截。</string>
+    <string name="invalid_probe_url">请输入含主机的 http:// 或 https:// 地址，仅支持默认端口（80 或 443）。可带路径，不能含登录信息、查询参数（?）或片段（#）。</string>
+    <string name="invalid_probe_host">请输入域名或 IP 地址，不要附带协议、路径或端口。</string>
+    <string name="invalid_probe_port">请输入 1 至 65535 之间的整数端口。</string>
+    <string name="probe_action">运行一次探测</string>
+    <string name="log_submitted">测试日志已提交给 SDK，等待上传回调。</string>
+    <string name="log_failed">测试日志未能提交给 SDK。</string>
+    <string name="upload_ok">一批日志已成功上传至 CLS。</string>
+    <string name="upload_failed">一批日志未能上传至 CLS。</string>
+    <string name="probe_started">已开始 %1$s 探测。</string>
+    <string name="probe_completed">%1$s 探测已结束。</string>
+    <string name="probe_failed">%1$s 探测失败。</string>
+    <string name="probe_http_code">HTTP %1$d</string>
+    <string name="probe_error_code">错误码 %1$d</string>
+    <string name="probe_duration">%1$d ms</string>
+    <string name="probe_timeout">%1$s：等待结果超时，可重新探测。</string>
+
+    <string name="results_section">3. 查看操作结果</string>
+    <string name="no_results">尚无操作记录。</string>
 </resources>

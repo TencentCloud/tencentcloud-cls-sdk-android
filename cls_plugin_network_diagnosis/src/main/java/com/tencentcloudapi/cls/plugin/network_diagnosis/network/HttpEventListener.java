@@ -39,7 +39,14 @@ public class HttpEventListener extends EventListener {
     String taskId;
     String key;
 
+    private final String connectionType;
+
     public HttpEventListener(HttpConfig config, JSONObject netInfo) {
+        this(config, netInfo, null);
+    }
+
+    HttpEventListener(HttpConfig config, JSONObject netInfo, String connectionType) {
+        this.connectionType = connectionType;
         this.config = config;
         this.callId = nextCallId.getAndIncrement();
         this.callStartMillis = System.currentTimeMillis();
@@ -175,6 +182,7 @@ public class HttpEventListener extends EventListener {
         CLSLog.d(TAG, "connectFailed: " + now);
         try {
             this.result.put("errCode", -10002);
+            this.result.put("interface", connectionType);
             this.result.put("errMessage", ioe.getMessage());
             this.desc.put("connectFailed", this.timestampToString(now));
             this.result.put("desc", this.desc);
@@ -359,6 +367,7 @@ public class HttpEventListener extends EventListener {
         long now = System.currentTimeMillis();
         try {
             this.result.put("errCode", -10001);
+            this.result.put("interface", connectionType);
             this.result.put("errMessage", ioe.getMessage());
             this.desc.put("callFailed", this.timestampToString(now));
             this.result.put("desc", this.desc);

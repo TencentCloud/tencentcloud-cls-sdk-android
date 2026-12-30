@@ -1,7 +1,7 @@
 package com.tencentcloudapi.cls.android;
 
-import com.tencentcloudapi.cls.android.producer.Callback;
 import com.tencentcloudapi.cls.android.producer.util.Args;
+import com.tencentcloudapi.cls.android.producer.util.AuthUtils;
 import com.tencentcloudapi.cls.android.producer.util.NetworkType;
 
 import java.util.LinkedHashMap;
@@ -136,6 +136,10 @@ public class ClsConfigOptions {
         Args.notNullOrEmpty(endpoint, "endpoint");
         Args.notNullOrEmpty(topicId, "topicId");
         Args.notNull(credential, "credential");
+        String uin = credential.getUin();
+        if (uin != null) {
+            AuthUtils.requireValidUin(uin);
+        }
         this.topicId = topicId;
         this.credential = credential;
         if (endpoint.startsWith("http://")) {

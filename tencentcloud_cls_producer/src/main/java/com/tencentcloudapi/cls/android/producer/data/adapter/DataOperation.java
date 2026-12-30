@@ -5,7 +5,6 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
-import android.text.TextUtils;
 
 import com.tencentcloudapi.cls.android.CLSLog;
 import com.tencentcloudapi.cls.android.ClsDataAPI;
@@ -13,14 +12,11 @@ import com.tencentcloudapi.cls.android.ClsDataAPI;
 import org.json.JSONArray;
 import org.json.JSONException;
 
-import java.io.File;
 import java.util.Map;
-import java.util.Objects;
 
 abstract class DataOperation {
     String TAG = "EventDataOperation";
     ContentResolver contentResolver;
-    private File mDatabaseFile;
     private final Context mContext;
 
     DataOperation(Context context) {
@@ -45,8 +41,6 @@ abstract class DataOperation {
     /**
      * query data
      */
-    abstract Map<String, EventData> queryData(Uri uri, int limit);
-
     abstract Map<String, EventData> queryData(Uri uri, boolean is_instant_event, int limit);
 
     /**
@@ -143,44 +137,16 @@ abstract class DataOperation {
         }
     }
 
-    /**
-     * delete data when db is full
-     *
-     * @param uri URI
-     * @return ErrorCode
-     */
-    int deleteDataLowMemory(Uri uri) {
-        if (belowMemThreshold()) {
-            CLSLog.i(TAG, "There is not enough space left on the device to store events, so will delete 100 oldest events");
-            Map<String, EventData> eventsData = queryData(uri, 100);
-            if (eventsData.isEmpty() || null == eventsData.get("eventsData")) {
-                return DbParams.DB_OUT_OF_MEMORY_ERROR;
-            }
-            deleteData(uri, Objects.requireNonNull(eventsData.get("eventsData")).getEventIds());
-            if (queryDataCount(uri, 2) <= 0) {
-                return DbParams.DB_OUT_OF_MEMORY_ERROR;
-            }
-        }
-        return 0;
-    }
-
-    private long getMaxCacheSize(Context context) {
+    Uri getInsertUri(Uri uri) {
+        ClsDataAPI sdk;
         try {
-            return ClsDataAPI.sharedInstance(context).getClsConfigOptions().getMaxCacheSize();
-        } catch (Exception e) {
-            CLSLog.printStackTrace(e);
-            return 32 * 1024 * 1024;
+            sdk = ClsDataAPI.sharedInstance(mContext);
+        } catch (RuntimeException notInitialized) {
+            // Standalone DbAdapter callers have no SDK configuration; the provider applies its default.
+            return uri;
         }
-    }
-
-    private boolean belowMemThreshold() {
-        if (mDatabaseFile == null) {
-            mDatabaseFile = mContext.getDatabasePath(DbParams.DATABASE_NAME);
-        }
-        if (mDatabaseFile.exists()) {
-            return mDatabaseFile.length() >= getMaxCacheSize(mContext);
-        }
-        return false;
+        long limit = sdk.getClsConfigOptions().getMaxCacheSize();
+        return uri.buildUpon().appendQueryParameter(DbParams.PARAM_MAX_CACHE_BYTES, Long.toString(limit)).build();
     }
 
     /**

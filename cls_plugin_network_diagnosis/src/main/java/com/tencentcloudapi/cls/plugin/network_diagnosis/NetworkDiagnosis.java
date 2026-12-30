@@ -8,6 +8,8 @@ import android.util.Base64;
 import com.tencentcloudapi.cls.android.CLSLog;
 import com.tencentcloudapi.cls.android.ClsConfigOptions;
 import com.tencentcloudapi.cls.android.ClsDataAPI;
+import com.tencentcloudapi.cls.android.exceptions.InvalidDataException;
+import com.tencentcloudapi.cls.android.producer.common.LogItem;
 import com.tencentcloudapi.cls.android.scheme.Span;
 import com.tencentcloudapi.cls.android.scheme.SpanBuilder;
 import com.tencentcloudapi.cls.android.utils.AppUtils;
@@ -33,9 +35,13 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Pattern;
+
+import okhttp3.HttpUrl;
 
 public class NetworkDiagnosis implements INetworkDiagnosis {
     private static final String TAG = "CLSNetworkDiagnosis";
+    private static final Pattern REPORTABLE_HOST = Pattern.compile("[\\p{L}\\p{N}._:%\\[\\]-]{1,255}");
     private ISpanProvider spanProvider;
     private ClsConfigOptions mConfig;
     private Context mContext;
@@ -116,17 +122,17 @@ public class NetworkDiagnosis implements INetworkDiagnosis {
         this.spanProvider = new ISpanProvider() {
             @Override
             public Resource provideResource() {
-                return Resource.of(
-                        Pair.create("device.id", Utdid.getInstance().getUtdid(context)),
-                        Pair.create("app.version", AppUtils.getAppVersion(context)),
-                        Pair.create("app.versionCode", AppUtils.getAppVersionCode(context)),
-                        Pair.create("app.name", AppUtils.getAppName(context)),
-                        Pair.create("device.resolution", DeviceUtils.getResolution(context)),
-                        Pair.create("net.access", DeviceUtils.getAccessName(context)),
-                        Pair.create("net.access_subtype",DeviceUtils.getAccessSubTypeName(context)),
-                        Pair.create("carrier", DeviceUtils.getCarrier(context)),
-                        Pair.create("os.root", DeviceUtils.isRoot())
-                );
+                Resource resource = Resource.of();
+                addResourceField(resource, "device.id", () -> Utdid.getInstance().getUtdid(context));
+                addResourceField(resource, "app.version", () -> AppUtils.getAppVersion(context));
+                addResourceField(resource, "app.versionCode", () -> AppUtils.getAppVersionCode(context));
+                addResourceField(resource, "app.name", () -> AppUtils.getAppName(context));
+                addResourceField(resource, "device.resolution", () -> DeviceUtils.getResolution(context));
+                addResourceField(resource, "net.access", () -> DeviceUtils.getAccessName(context));
+                addResourceField(resource, "net.access_subtype", () -> DeviceUtils.getAccessSubTypeName(context));
+                addResourceField(resource, "carrier", () -> DeviceUtils.getCarrier(context));
+                addResourceField(resource, "os.root", DeviceUtils::isRoot);
+                return resource;
             }
 
             @Override
@@ -138,8 +144,47 @@ public class NetworkDiagnosis implements INetworkDiagnosis {
         };
     }
 
-    private void report(Callback callback, JSONObject msg, Map<String, String> ext, String method,
-                        String src, String taskId, long startTime) {
+    interface ResourceField { Object read(); }
+
+    static void addResourceField(Resource resource, String key, ResourceField field) {
+        try {
+            resource.add(key, field.read());
+        } catch (RuntimeException e) {
+            // An unavailable Android service must not discard the other fields or the probe itself.
+            CLSLog.w(TAG, "Cannot collect resource field: " + key);
+        }
+    }
+
+    // Enrich the result before it is used by both net.origin and the client callback.
+    static void fillFailedTarget(JSONObject result, Type type, String requestedTarget) throws JSONException {
+        if (result == null || requestedTarget == null || requestedTarget.isEmpty()) return;
+        if (result.optInt("errCode") == 0 && result.optInt("bindFailed") == 0
+                && !result.optBoolean("bindFailed")) return;
+
+        String field;
+        switch (type) {
+            case PING:
+            case MTR: field = "host"; break;
+            case DNS:
+            case TCPPING: field = "domain"; break;
+            case HTTP: field = "url"; break;
+            default: return;
+        }
+        if (!result.isNull(field) && !result.optString(field).isEmpty()) return;
+        if (type == Type.HTTP) {
+            // A fallback URL identifies the endpoint without copying credentials, paths or signed query strings.
+            HttpUrl url = HttpUrl.parse(requestedTarget);
+            if (url == null) return;
+            requestedTarget = new HttpUrl.Builder().scheme(url.scheme()).host(url.host()).port(url.port()).build().toString();
+        } else if (!REPORTABLE_HOST.matcher(requestedTarget).matches()) {
+            return;
+        }
+        result.put(field, requestedTarget);
+    }
+
+    void report(Callback callback, JSONObject msg, Map<String, String> ext, Type type,
+                String requestedTarget, String taskId, long startTime) {
+        String method = type.value;
         if (null == msg) {
             CLSLog.w(TAG, "msg is empty.");
             return;
@@ -148,7 +193,8 @@ public class NetworkDiagnosis implements INetworkDiagnosis {
             msg.put("method", method);
             msg.put("task_id", taskId);
             msg.put("network_app_id", this.mNetworkAppId);
-            msg.put("src", src);
+            msg.put("src", "app");
+            fillFailedTarget(msg, type, requestedTarget);
             msg.put("userEx", new JSONObject(this.extensions));
             if (ext != null) {
                 msg.put("detectEx", new JSONObject(ext));
@@ -156,19 +202,23 @@ public class NetworkDiagnosis implements INetworkDiagnosis {
         } catch (JSONException e) {
            CLSLog.printStackTrace(e);
         }
-        Span span = createSpanBuilder(msg, method).build();
-        span.setStart(startTime);
-        span.end();
         try {
-            if (null != this.mTopicId && !this.mTopicId.isEmpty()) {
-                ClsDataAPI.sharedInstance(this.mContext).trackLog(this.mTopicId, span.toLogItem());
-            } else {
-                ClsDataAPI.sharedInstance(this.mContext).trackLog(span.toLogItem());
-            }
+            Span span = createSpanBuilder(msg, method).setStart(startTime).build();
+            span.end();
+            trackDiagnosisLog(span.toLogItem());
         } catch (Exception e) {
             CLSLog.printStackTrace(e);
         }
         handleCallback(callback, msg, method);
+    }
+
+    void trackDiagnosisLog(LogItem item) throws InvalidDataException {
+        ClsDataAPI api = ClsDataAPI.sharedInstance(this.mContext);
+        if (TextUtils.isEmpty(this.mTopicId)) {
+            api.trackLog(item);
+        } else {
+            api.trackLog(this.mTopicId, item);
+        }
     }
 
     public void handleCallback(Callback callback, JSONObject msg, String method) {
@@ -217,18 +267,19 @@ public class NetworkDiagnosis implements INetworkDiagnosis {
             }
             return;
         }
+        final String requestedTarget = request.domain;
         String taskId = UUID.randomUUID().toString();
         long startTime = TimeUtils.instance.now();
         final PingConfig config = new PingConfig(
                 taskId,
-                request.domain,
+                requestedTarget,
                 request.size,
                 request.maxTimes,
                 request.timeout,
                 new DetectCallback() {
                     @Override
                     public void onComplete(JSONObject result) {
-                        report(callback, result, request.extension, "ping", "app", taskId, startTime);
+                        report(callback, result, request.extension, Type.PING, requestedTarget, taskId, startTime);
                     }
                 }
         );
@@ -249,11 +300,12 @@ public class NetworkDiagnosis implements INetworkDiagnosis {
             }
             return;
         }
+        final String requestedTarget = request.domain;
         String taskId = UUID.randomUUID().toString();
         long startTime = TimeUtils.instance.now();
         final HttpConfig config = new HttpConfig(
                 taskId,
-                request.domain,
+                requestedTarget,
                 request.ip,
                 request.timeout,
                 request.downloadBytesLimit,
@@ -265,7 +317,7 @@ public class NetworkDiagnosis implements INetworkDiagnosis {
                 new DetectCallback() {
                     @Override
                     public void onComplete(JSONObject result) {
-                        report(callback, result, request.extension, "http", "app", taskId, startTime);
+                        report(callback, result, request.extension, Type.HTTP, requestedTarget, taskId, startTime);
                     }
                 }
         );
@@ -286,11 +338,12 @@ public class NetworkDiagnosis implements INetworkDiagnosis {
             }
             return;
         }
+        final String requestedTarget = request.domain;
         String taskId = UUID.randomUUID().toString();
         long startTime = TimeUtils.instance.now();
         final TcpPingConfig config = new TcpPingConfig(
                 taskId,
-                request.domain,
+                requestedTarget,
                 request.port <= 0 ? 80 : request.port,
                 request.maxTimes <= 0 ? 1 : request.maxTimes,
                 request.timeout <= 0 ? 3000 : request.timeout,
@@ -304,7 +357,7 @@ public class NetworkDiagnosis implements INetworkDiagnosis {
                         } catch(Exception e) {
                             CLSLog.printStackTrace(e);
                         }
-                        report(callback, result, request.extension, "tcpping", "app", taskId, startTime);
+                        report(callback, result, request.extension, Type.TCPPING, requestedTarget, taskId, startTime);
                     }
                 }
         );
@@ -330,12 +383,13 @@ public class NetworkDiagnosis implements INetworkDiagnosis {
             }
             return;
         }
+        final String requestedTarget = request.domain;
         String taskId = UUID.randomUUID().toString();
         long startTime = TimeUtils.instance.now();
         final DnsConfig config = new DnsConfig(
                 taskId,
                 request.nameServer,
-                request.domain,
+                requestedTarget,
                 request.type,
                 request.timeout <= 0 ? 3000 : request.timeout,
                 new DetectCallback() {
@@ -348,7 +402,7 @@ public class NetworkDiagnosis implements INetworkDiagnosis {
                         } catch(Exception e) {
                             CLSLog.printStackTrace(e);
                         }
-                        report(callback, result, request.extension, "dns", "app", taskId, startTime);
+                        report(callback, result, request.extension, Type.DNS, requestedTarget, taskId, startTime);
                     }
                 },
                 ""
@@ -370,11 +424,12 @@ public class NetworkDiagnosis implements INetworkDiagnosis {
             }
             return;
         }
+        final String requestedTarget = request.domain;
         String taskId = UUID.randomUUID().toString();
         long startTime = TimeUtils.instance.now();
         final MtrConfig config = new MtrConfig(
                 taskId,
-                request.domain,
+                requestedTarget,
                 request.maxTTL,
                 request.maxPaths,
                 request.maxTimes,
@@ -389,7 +444,7 @@ public class NetworkDiagnosis implements INetworkDiagnosis {
                         } catch(Exception e) {
                             CLSLog.printStackTrace(e);
                         }
-                        report(callback, result, request.extension, "mtr", "app", taskId, startTime);
+                        report(callback, result, request.extension, Type.MTR, requestedTarget, taskId, startTime);
                     }
                 },
                 ""
